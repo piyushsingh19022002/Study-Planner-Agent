@@ -1,0 +1,75 @@
+# ── Study Planner Agent — .gitignore ──────────────────────────────────────────
+#
+# RULE: if in doubt, exclude.
+# .env must NEVER be committed — it contains real API keys.
+# notes/ must NEVER be committed — it is private personal learning material.
+
+# ── Environment & Secrets ──────────────────────────────────────────────────────
+.env
+*.env
+.env.*
+!.env.example
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+*.pdb
+*.so
+
+# ── Virtual Environments ───────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+.virtualenv/
+
+# ── Build & Distribution ───────────────────────────────────────────────────────
+build/
+dist/
+*.egg-info/
+*.egg
+MANIFEST
+
+# ── Testing & Coverage ─────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+
+# ── Jupyter Notebooks ──────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ── IDE & Editor Files ─────────────────────────────────────────────────────────
+# VS Code
+.vscode/
+*.code-workspace
+
+# PyCharm / JetBrains
+.idea/
+*.iml
+
+# Vim / Emacs swap files
+*.swp
+*.swo
+*~
+\#*\#
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ── Personal Learning Notes (PRIVATE — never commit) ──────────────────────────
+notes/
+docs/
+
+# ── Logs & Temporary Files ─────────────────────────────────────────────────────
+*.log
+*.tmp
+*.bak

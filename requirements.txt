@@ -1,0 +1,17 @@
+# Study Planner Agent — Python Dependencies
+#
+# Dependencies are added ONLY when they are actually needed.
+# This file will grow as features are implemented in later commits.
+#
+# Commit 2 — Project Structure:
+#   No runtime dependencies yet.
+#
+# Expected future additions (decided in later commits):
+#   LLM SDK       → e.g. openai / google-generativeai / anthropic
+#   dotenv loader → python-dotenv
+#   Type hints    → already built into Python 3.10+; no package needed
+#
+# To install when dependencies are added:
+#   pip install -r requirements.txt
+
+# ── Placeholder — populate in Commit 3 ────────────────────────────────────────
