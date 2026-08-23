@@ -1,3 +1,11 @@
 # src/config/__init__.py
-# Config package — will contain settings, environment variable loading, and constants.
-# Not implemented in Commit 2.
+# Exposes the settings singleton at the package level.
+#
+# Usage:
+#   from src.config import settings
+#   from src.config.settings import settings   # equivalent — both work
+
+from src.config.settings import settings  # noqa: F401
+
+__all__ = ["settings"]
+
