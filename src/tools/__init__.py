@@ -1,12 +1,22 @@
 # src/tools/__init__.py
-# Exposes all agent-callable tools at the package level.
-#
-# Usage:
-#   from src.tools import add_task
-#   from src.tools import schedule_tasks
-#   from src.tools import add_task, schedule_tasks
+# Exposes all tool abstraction, registry, and executable tools at package level.
 
-from src.tools.task_tool import add_task          # noqa: F401
-from src.tools.schedule_tool import schedule_tasks  # noqa: F401
+from src.tools.base import Tool, ToolParameter, ToolResult  # noqa: F401
+from src.tools.registry import (                          # noqa: F401
+    ToolRegistry,
+    create_default_registry,
+    validate_arguments,
+)
+from src.tools.schedule_tool import schedule_tasks          # noqa: F401
+from src.tools.task_tool import add_task                  # noqa: F401
 
-__all__ = ["add_task", "schedule_tasks"]
+__all__ = [
+    "Tool",
+    "ToolParameter",
+    "ToolResult",
+    "ToolRegistry",
+    "create_default_registry",
+    "validate_arguments",
+    "add_task",
+    "schedule_tasks",
+]

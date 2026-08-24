@@ -1,27 +1,62 @@
 """
 src/llm/base.py
 ===============
-Abstract base class that every LLM provider must implement.
+Abstract base class and data structures that every LLM provider must implement.
 
 This is the common interface contract.  The rest of the application
-depends ONLY on this class — never on GroqProvider or OllamaProvider
+depends ONLY on this module — never on GroqProvider or OllamaProvider
 directly.
-
-Why an abstract base class?
----------------------------
-Without a shared interface, the application would need to know which
-provider it is talking to and call different methods.  With this base
-class:
-
-    provider: LLMProvider = GroqProvider(...)   # or OllamaProvider(...)
-    reply = provider.generate(system, user)      # same call, always
-
-Swapping providers requires zero changes to the calling code.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class LLMToolCall:
+    """
+    Provider-independent representation of a tool call requested by an LLM.
+
+    Fields
+    ------
+    id        : Tool call identifier (if provided by API)
+    name      : Name of the tool requested (e.g. 'add_task')
+    arguments : Parsed keyword arguments dictionary for the tool
+    """
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+class LLMResponse(str):
+    """
+    Application-level response from an LLM.
+
+    Inherits from str for 100% backward compatibility with code/tests expecting
+    a simple string return value. Also carries structured tool calling metadata:
+      - content        : str | None (the natural language text reply)
+      - tool_calls     : list[LLMToolCall] (any tool calls requested by the LLM)
+      - has_tool_calls : bool (True if tool_calls is non-empty)
+    """
+
+    def __new__(
+        cls,
+        content: str = "",
+        tool_calls: list[LLMToolCall] | None = None,
+    ):
+        text = content or ""
+        obj = super().__new__(cls, text)
+        obj.content = content
+        obj.tool_calls = tool_calls or []
+        return obj
+
+    @property
+    def has_tool_calls(self) -> bool:
+        """Return True if the LLM requested one or more tool calls."""
+        return len(self.tool_calls) > 0
 
 
 class LLMProvider(ABC):
@@ -39,27 +74,27 @@ class LLMProvider(ABC):
         self,
         system_prompt: str,
         user_prompt:   str,
-    ) -> str:
+        tools: list[dict[str, Any]] | None = None,
+    ) -> LLMResponse:
         """
-        Send a message pair to the LLM and return the text reply.
+        Send a message pair (and optional tool definitions) to the LLM and
+        return an LLMResponse.
 
         Parameters
         ----------
-        system_prompt : str
-            Instructions that define the assistant's role/behaviour.
-        user_prompt : str
-            The user's message or question.
+        system_prompt : Instructions that define the assistant's role/behaviour.
+        user_prompt   : The user's message or question.
+        tools         : Optional list of OpenAI-compatible tool schemas.
 
         Returns
         -------
-        str
-            The plain-text reply, stripped of leading/trailing whitespace.
+        LLMResponse
+            Object containing plain-text reply and any requested tool calls.
 
         Raises
         ------
-        LLMProviderError
-            If the provider cannot fulfill the request (network error,
-            API error, model not found, etc.).
+        LLMProviderError / LLMToolCallingNotSupportedError
+            If the provider fails or does not support tool calling.
         """
 
     @property
@@ -81,9 +116,7 @@ class LLMError(RuntimeError):
 
 class LLMConfigurationError(LLMError):
     """
-    Raised when required configuration (API key, model name, URL) is missing
-    or invalid.  Detected at provider initialisation time so problems are
-    surfaced as early as possible.
+    Raised when required configuration (API key, model name, URL) is missing.
     """
 
 
@@ -91,23 +124,23 @@ class LLMProviderError(LLMError):
     """
     Raised when a provider fails during a generate() call.
     The original exception is preserved as __cause__.
-    Secret values (API keys) are never included in the message.
     """
 
 
 class LLMProviderUnavailableError(LLMProviderError):
     """
-    Raised when a provider is reachable in principle (e.g. the SDK is
-    present and configured) but the backend service is not running or
-    cannot be reached.
+    Raised when a provider is reachable in principle but backend service is down.
+    In auto mode this error triggers fallback.
+    """
 
-    In auto mode this error triggers fallback to the next provider.
-    In explicit provider mode this error is reported as-is.
+
+class LLMToolCallingNotSupportedError(LLMProviderError):
+    """
+    Raised when the selected LLM provider or model does not support tool calling.
     """
 
 
 class LLMAllProvidersFailedError(LLMError):
     """
-    Raised by the client in auto mode when every provider has been tried
-    and none could fulfill the request.
+    Raised in auto mode when every provider has been tried and none succeeded.
     """

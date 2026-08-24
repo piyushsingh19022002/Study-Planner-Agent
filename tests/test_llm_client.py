@@ -300,7 +300,7 @@ class TestLLMClientExplicitMode(unittest.TestCase):
             client = LLMClient()
             result = client.generate(FAKE_SYSTEM, FAKE_USER)
 
-            mock_groq_instance.generate.assert_called_once_with(FAKE_SYSTEM, FAKE_USER)
+            mock_groq_instance.generate.assert_called_once_with(FAKE_SYSTEM, FAKE_USER, tools=None)
             self.assertEqual(result, FAKE_REPLY)
 
     def test_explicit_ollama_mode_uses_ollama_provider(self):
@@ -315,7 +315,7 @@ class TestLLMClientExplicitMode(unittest.TestCase):
             client = LLMClient()
             result = client.generate(FAKE_SYSTEM, FAKE_USER)
 
-            mock_ollama_instance.generate.assert_called_once_with(FAKE_SYSTEM, FAKE_USER)
+            mock_ollama_instance.generate.assert_called_once_with(FAKE_SYSTEM, FAKE_USER, tools=None)
             self.assertEqual(result, FAKE_REPLY)
 
 
