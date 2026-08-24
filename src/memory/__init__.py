@@ -1,3 +1,10 @@
 # src/memory/__init__.py
-# Memory package — will contain the task store and schedule state management.
-# Not implemented in Commit 2.
+# Exposes the TaskMemory class and its TaskNotFoundError at the package level.
+#
+# Usage:
+#   from src.memory import TaskMemory, TaskNotFoundError
+#   from src.memory.task_memory import TaskMemory, TaskNotFoundError  # equivalent
+
+from src.memory.task_memory import TaskMemory, TaskNotFoundError  # noqa: F401
+
+__all__ = ["TaskMemory", "TaskNotFoundError"]
