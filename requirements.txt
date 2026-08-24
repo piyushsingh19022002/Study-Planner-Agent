@@ -8,8 +8,12 @@
 
 # ── Commit 3 — Centralized Configuration ──────────────────────────────────────
 # Loads variables from a local .env file into os.environ.
-# Required so settings.py can read MODEL_API_KEY and MODEL_NAME locally.
+# Required so settings.py can read configuration values locally.
 python-dotenv==1.2.3
 
-# ── Future (added in later commits) ───────────────────────────────────────────
-# LLM SDK  →  e.g. openai / google-generativeai / anthropic
+# ── Commit 9 — Multi-provider LLM Client ──────────────────────────────────────
+# Groq: cloud inference (Llama 3, Gemma 2, Mixtral, …)
+groq
+
+# Ollama: local LLM runtime (Llama 3.2, Phi-3, Mistral, …)
+ollama

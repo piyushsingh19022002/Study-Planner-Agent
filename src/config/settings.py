@@ -13,8 +13,16 @@ Usage (in any future module)
 -----------------------------
     from src.config.settings import settings
 
-    key  = settings.model_api_key   # the raw API key string (or None)
-    name = settings.model_name       # e.g. "gpt-4o"
+    # Provider selection
+    provider = settings.llm_provider        # "auto", "groq", or "ollama"
+
+    # Groq
+    key   = settings.groq_api_key           # raw key string (or None)
+    model = settings.groq_model             # e.g. "llama-3.3-70b-versatile"
+
+    # Ollama
+    url   = settings.ollama_base_url        # e.g. "http://localhost:11434"
+    model = settings.ollama_model           # e.g. "llama3.2"
 """
 
 import os
@@ -44,27 +52,62 @@ class Settings:
     Values are read once at import time so the whole app shares one source.
     """
 
-    # ── LLM Provider ─────────────────────────────────────────────────────────
+    # ── Provider selection ────────────────────────────────────────────────────
 
     @property
-    def model_api_key(self) -> str | None:
+    def llm_provider(self) -> str:
         """
-        The API key for the chosen LLM provider.
+        Which LLM provider the application should use.
 
-        Returns None when not set — callers must check before using.
-        The key itself is never logged or printed anywhere in this module.
+        Supported values:
+            "auto"   — try Groq first, fall back to Ollama (default)
+            "groq"   — use Groq only; never fall back
+            "ollama" — use Ollama only; never fall back
+
+        Defaults to "auto" if not set in the environment.
         """
-        return os.environ.get("MODEL_API_KEY") or None
+        raw = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
+        return raw if raw else "auto"
+
+    # ── Groq ──────────────────────────────────────────────────────────────────
 
     @property
-    def model_name(self) -> str | None:
+    def groq_api_key(self) -> str | None:
         """
-        The name/version of the LLM model to use.
-        e.g. "gpt-4o", "gemini-1.5-pro", "claude-3-5-sonnet-20241022"
+        API key for the Groq cloud API.
 
-        Returns None when not set. The agent will refuse to start without this.
+        Returns None when not set.
+        The key is never logged or included in error messages.
         """
-        return os.environ.get("MODEL_NAME") or None
+        return os.environ.get("GROQ_API_KEY") or None
+
+    @property
+    def groq_model(self) -> str | None:
+        """
+        Groq model to use, e.g. "llama-3.3-70b-versatile".
+
+        Returns None when not set.
+        """
+        return os.environ.get("GROQ_MODEL") or None
+
+    # ── Ollama ────────────────────────────────────────────────────────────────
+
+    @property
+    def ollama_base_url(self) -> str:
+        """
+        Base URL of the local Ollama server.
+        Defaults to the standard local address if not set.
+        """
+        return os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").strip()
+
+    @property
+    def ollama_model(self) -> str | None:
+        """
+        Ollama model tag to use, e.g. "llama3.2" or "phi3".
+
+        Returns None when not set.
+        """
+        return os.environ.get("OLLAMA_MODEL") or None
 
     # ── Agent Behaviour ───────────────────────────────────────────────────────
 
@@ -120,22 +163,28 @@ class Settings:
         """
         Returns a safe summary of the current configuration state.
 
-        IMPORTANT: actual secret values are NEVER included.
-        Callers can print this dict to verify the config loaded correctly
-        without risking accidental exposure of API keys.
+        IMPORTANT: actual secret values (API keys) are NEVER included.
+        Callers can print this dict to verify configuration without
+        risking accidental exposure of secrets.
 
         Example output:
             {
-                "MODEL_API_KEY":          "configured",
-                "MODEL_NAME":             "gpt-4o",
+                "LLM_PROVIDER":           "auto",
+                "GROQ_API_KEY":           "configured",
+                "GROQ_MODEL":             "llama-3.3-70b-versatile",
+                "OLLAMA_BASE_URL":        "http://localhost:11434",
+                "OLLAMA_MODEL":           "llama3.2",
                 "MAX_AGENT_STEPS":        "10",
                 "DEFAULT_DAILY_HOURS":    "4.0",
                 "URGENCY_THRESHOLD_HOURS":"48.0",
             }
         """
         return {
-            "MODEL_API_KEY":           "configured" if self.model_api_key else "NOT SET",
-            "MODEL_NAME":              self.model_name or "NOT SET",
+            "LLM_PROVIDER":            self.llm_provider,
+            "GROQ_API_KEY":            "configured" if self.groq_api_key else "NOT SET",
+            "GROQ_MODEL":              self.groq_model or "NOT SET",
+            "OLLAMA_BASE_URL":         self.ollama_base_url,
+            "OLLAMA_MODEL":            self.ollama_model or "NOT SET",
             "MAX_AGENT_STEPS":         str(self.max_agent_steps),
             "DEFAULT_DAILY_HOURS":     str(self.default_daily_hours),
             "URGENCY_THRESHOLD_HOURS": str(self.urgency_threshold_hours),
