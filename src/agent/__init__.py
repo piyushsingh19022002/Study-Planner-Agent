@@ -1,3 +1,13 @@
 # src/agent/__init__.py
-# Agent package — will contain the Study Planner Agent class and agentic loop.
-# Not implemented in Commit 2.
+# Exposes the Agent public API at the package level.
+
+from src.agent.agent import StudyPlannerAgent  # noqa: F401
+from src.agent.result import AgentResult       # noqa: F401
+from src.agent.state import AgentState, AgentStepTrace  # noqa: F401
+
+__all__ = [
+    "StudyPlannerAgent",
+    "AgentResult",
+    "AgentState",
+    "AgentStepTrace",
+]
