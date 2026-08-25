@@ -2,9 +2,9 @@
 src/agent/agent.py
 ===================
 StudyPlannerAgent — Orchestrates the Plan -> Act -> Observe loop
-with Execution Safety Guards, Conversation History, and Persistent Memory.
+with Execution Safety Guards, Structured Tracing, and Persistent Memory.
 
-Architecture (Commit 13)
+Architecture (Commit 14)
 ------------------------
                    StudyPlannerAgent
                           │
@@ -19,15 +19,18 @@ Architecture (Commit 13)
        - Max Steps Guard
        - Malformed Call Guard
        - Exception Safe Execution
+       - Structured ExecutionTrace (Commit 14)
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 from src.agent.result import AgentResult
 from src.agent.state import AgentState, AgentStepTrace
+from src.agent.trace import ExecutionTrace, TraceEvent, TraceEventType
 from src.config.settings import settings
 from src.llm import LLMClient, LLMError, LLMResponse
 from src.memory.conversation import ConversationHistory
@@ -39,7 +42,7 @@ from src.tools.registry import ToolRegistry, create_default_registry
 class StudyPlannerAgent:
     """
     Orchestrates user requests through the Plan -> Act -> Observe loop
-    with safety limits, crash protection, and memory support.
+    with safety limits, crash protection, persistent memory, and structured tracing.
     """
 
     BASE_SYSTEM_PROMPT = (
@@ -73,7 +76,7 @@ class StudyPlannerAgent:
         max_steps: int | None = None,
     ) -> None:
         """
-        Initialise the Agent with execution safety limits and memory layers.
+        Initialise the Agent with execution safety limits, memory layers, and tracing.
 
         Parameters
         ----------
@@ -143,24 +146,36 @@ class StudyPlannerAgent:
         """
         Execute the Plan -> Act -> Observe loop for the given user request.
 
-        Safety Features:
-        ----------------
-        1. Max steps safety guard: Stops execution if current_step >= max_steps.
-        2. Malformed tool-call handling: Captures missing names and non-dict arguments.
-        3. Unknown tool handling: Captures unregistered tools as error observations.
-        4. Tool execution error handling: Catches runtime exceptions without crashing.
-        5. Provider independence: Works seamlessly across Groq and Ollama.
+        Structured Tracing:
+        -------------------
+        Records a complete, serializable ExecutionTrace tracking:
+        - EXECUTION_STARTED
+        - DECISION (tool calls vs final response)
+        - TOOL_CALL & TOOL_RESULT / TOOL_ERROR
+        - FINAL_RESPONSE
+        - TERMINATED (completed, max_steps_reached, error)
 
         Returns
         -------
         AgentResult
-            Structured result containing final_response, status, steps_taken, trace, and retrieved_memories.
+            Structured result containing final_response, status, steps_taken,
+            legacy trace, retrieved_memories, and modern execution_trace.
         """
         # Record user message in session conversation history
         self.conversation.add_message(role="user", content=user_input)
 
         # Snapshot retrieved persistent memories at the start of this run
         retrieved_memories = {e.key: e.value for e in self.memory_store.get_all()}
+
+        # Initialise Structured Execution Trace (Commit 14)
+        exec_trace = ExecutionTrace(user_input=user_input)
+        exec_trace.add_event(
+            TraceEvent(
+                event=TraceEventType.EXECUTION_STARTED,
+                step=0,
+                details={"retrieved_memories": retrieved_memories},
+            )
+        )
 
         state = AgentState(user_input=user_input, max_steps=self.max_steps, status="running")
         current_context = user_input
@@ -191,12 +206,25 @@ class StudyPlannerAgent:
                         response=str(exc),
                     )
                 )
+                exec_trace.status = "error"
+                exec_trace.total_steps = state.current_step
+                exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.TERMINATED,
+                        step=state.current_step,
+                        status="error",
+                        reason="llm_error",
+                        error=str(exc),
+                    )
+                )
                 return AgentResult(
                     final_response=state.final_response,
                     status=state.status,
                     steps_taken=state.current_step,
                     trace=state.trace,
                     retrieved_memories=retrieved_memories,
+                    execution_trace=exec_trace,
                 )
 
             # Check if LLM produced a final response or requested tools
@@ -212,13 +240,55 @@ class StudyPlannerAgent:
                     )
                 )
                 self.conversation.add_message(role="assistant", content=final_text)
+
+                # Record decision and final response in structured trace
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.DECISION,
+                        step=state.current_step,
+                        details={"decision_type": "final_response"},
+                    )
+                )
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.FINAL_RESPONSE,
+                        step=state.current_step,
+                        response=final_text,
+                    )
+                )
+                exec_trace.status = "completed"
+                exec_trace.total_steps = state.current_step
+                exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.TERMINATED,
+                        step=state.current_step,
+                        status="completed",
+                        reason="completed",
+                    )
+                )
+
                 return AgentResult(
                     final_response=state.final_response,
                     status=state.status,
                     steps_taken=state.current_step,
                     trace=state.trace,
                     retrieved_memories=retrieved_memories,
+                    execution_trace=exec_trace,
                 )
+
+            # Record tool calls decision event in structured trace
+            exec_trace.add_event(
+                TraceEvent(
+                    event=TraceEventType.DECISION,
+                    step=state.current_step,
+                    details={
+                        "decision_type": "tool_calls",
+                        "tool_count": len(llm_response.tool_calls),
+                        "requested_tools": [getattr(tc, "name", "unknown") for tc in llm_response.tool_calls],
+                    },
+                )
+            )
 
             # ----------------------------------------------------------
             # 2. ACT & 3. OBSERVE — Execute requested tools with safety guards
@@ -239,9 +309,41 @@ class StudyPlannerAgent:
                 else:
                     arguments = {}
 
+                # Record TOOL_CALL event in structured trace
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.TOOL_CALL,
+                        step=state.current_step,
+                        tool=tool_name,
+                        arguments=arguments,
+                    )
+                )
+
                 # Execute tool safely via ToolRegistry
                 tool_result = self.registry.execute_tool(tool_name, arguments)
                 obs_content = tool_result.to_message_content()
+
+                # Record TOOL_RESULT or TOOL_ERROR event in structured trace
+                if tool_result.success:
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.TOOL_RESULT,
+                            step=state.current_step,
+                            tool=tool_name,
+                            result=tool_result.result,
+                            status="success",
+                        )
+                    )
+                else:
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.TOOL_ERROR,
+                            step=state.current_step,
+                            tool=tool_name,
+                            error=tool_result.error,
+                            status="error",
+                        )
+                    )
 
                 try:
                     args_json = json.dumps(arguments, default=str)
@@ -279,10 +381,25 @@ class StudyPlannerAgent:
         state.final_response = (
             f"Agent stopped because the maximum number of steps ({self.max_steps}) was reached."
         )
+
+        exec_trace.status = "max_steps_exceeded"
+        exec_trace.total_steps = state.current_step
+        exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+        exec_trace.add_event(
+            TraceEvent(
+                event=TraceEventType.TERMINATED,
+                step=state.current_step,
+                status="max_steps_exceeded",
+                reason="max_steps_reached",
+                details={"max_steps": self.max_steps},
+            )
+        )
+
         return AgentResult(
             final_response=state.final_response,
             status=state.status,
             steps_taken=state.current_step,
             trace=state.trace,
             retrieved_memories=retrieved_memories,
+            execution_trace=exec_trace,
         )
