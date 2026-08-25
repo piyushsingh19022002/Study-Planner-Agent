@@ -31,6 +31,7 @@ from typing import Any
 class TraceEventType:
     """Standard event type constants for execution traces."""
     EXECUTION_STARTED = "execution_started"
+    MEMORY_RETRIEVED = "memory_retrieved"
     DECISION = "decision"
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"

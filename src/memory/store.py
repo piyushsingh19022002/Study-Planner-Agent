@@ -164,6 +164,78 @@ class AgentMemoryStore:
             if kw in e.key or kw in e.value.lower()
         ]
 
+    def retrieve_relevant(self, query: str, limit: int = 5) -> list[MemoryEntry]:
+        """
+        Retrieve memory entries specifically relevant to `query` (Commit 15).
+
+        Relevance criteria:
+        1. Exact/substring keyword matches between query tokens and entry key/value.
+        2. Core study preferences ('preferred_subject', 'daily_study_duration',
+           'preferred_study_time', 'target_exam') for general study/planning requests.
+
+        Parameters
+        ----------
+        query : Current user prompt
+        limit : Maximum number of relevant entries to return (default 5)
+
+        Returns
+        -------
+        list[MemoryEntry]
+            Bounded list of relevant MemoryEntry objects (up to `limit`).
+        """
+        if not self._entries or not isinstance(query, str) or not query.strip():
+            return []
+
+        import re
+        q_lower = query.strip().lower()
+        max_results = max(1, limit)
+
+        # Stop words to filter out
+        stop_words = {
+            "the", "and", "for", "with", "from", "that", "this", "what", "which",
+            "make", "create", "give", "tell", "need", "have", "want", "help",
+            "please", "today", "tomorrow", "next", "some", "your", "about",
+        }
+
+        tokens = [
+            w for w in re.findall(r"\b[a-zA-Z0-9_-]+\b", q_lower)
+            if len(w) >= 3 and w not in stop_words
+        ]
+
+        is_planning_query = any(
+            w in q_lower for w in ("plan", "schedule", "study", "exam", "task", "routine", "prepare", "revision")
+        )
+
+        core_planning_keys = {
+            "preferred_subject",
+            "daily_study_duration",
+            "preferred_study_time",
+            "target_exam",
+            "study_hours",
+            "study_time",
+        }
+
+        matched_entries: list[MemoryEntry] = []
+        seen_keys: set[str] = set()
+
+        # Phase 1: Query token matches against key or value
+        for entry in self._entries.values():
+            e_key = entry.key.lower()
+            e_val = entry.value.lower()
+            if any(t in e_key or t in e_val for t in tokens):
+                if entry.key not in seen_keys:
+                    matched_entries.append(entry)
+                    seen_keys.add(entry.key)
+
+        # Phase 2: If planning query, include core study planning preferences
+        if is_planning_query:
+            for entry in self._entries.values():
+                if entry.key in core_planning_keys and entry.key not in seen_keys:
+                    matched_entries.append(entry)
+                    seen_keys.add(entry.key)
+
+        return matched_entries[:max_results]
+
     def get_context_string(self) -> str:
         """
         Build a plain-text block summarising all stored memories for inclusion

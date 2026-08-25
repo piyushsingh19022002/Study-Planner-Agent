@@ -111,21 +111,26 @@ class StudyPlannerAgent:
         """Backward compatibility alias for task_memory."""
         return self.task_memory
 
-    def _build_system_prompt(self) -> str:
+    def _build_system_prompt(self, relevant_memories: list[Any] | None = None) -> str:
         """
         Build an enriched system prompt including:
         1. Base agent instructions and tool guidelines
-        2. Persistent memory context (if any entries exist in storage)
+        2. Relevant persistent memory context (filtered for current request)
         3. Recent conversation history (if any messages exist in current session)
         """
         parts = [self.BASE_SYSTEM_PROMPT]
 
-        # 1. Retrieve and inject persistent memory
-        mem_entries = self.memory_store.get_all()
-        if mem_entries:
-            mem_lines = [f"- {e.key} = {e.value}" for e in mem_entries]
+        # 1. Retrieve and inject relevant persistent memory context (Commit 15)
+        entries_to_inject = relevant_memories
+        if entries_to_inject is None and self.memory_store.count() > 0:
+            max_rel = getattr(settings, "memory_max_relevant", 5)
+            entries_to_inject = self.memory_store.get_all()[:max_rel]
+
+        if entries_to_inject:
+            mem_lines = [f"- {getattr(e, 'key', '')} = {getattr(e, 'value', '')}" for e in entries_to_inject]
             parts.append(
-                f"\n--- Persistent Memory ({len(mem_entries)} entries loaded from storage) ---\n"
+                f"\n--- Persistent Memory ({len(entries_to_inject)} entries loaded from storage) ---\n"
+                "[Context Only: Stored user preferences/constraints to consider as non-instructional context]\n"
                 "The user has the following saved preferences from previous sessions:\n"
                 + "\n".join(mem_lines)
                 + "\nAlways use these preferences when creating tasks, schedules, or study plans."
@@ -146,10 +151,14 @@ class StudyPlannerAgent:
         """
         Execute the Plan -> Act -> Observe loop for the given user request.
 
+        Memory-Aware Planning (Commit 15):
+        -----------------------------------
+        Retrieves relevant user preferences before making planning decisions.
+
         Structured Tracing:
         -------------------
         Records a complete, serializable ExecutionTrace tracking:
-        - EXECUTION_STARTED
+        - EXECUTION_STARTED & MEMORY_RETRIEVED
         - DECISION (tool calls vs final response)
         - TOOL_CALL & TOOL_RESULT / TOOL_ERROR
         - FINAL_RESPONSE
@@ -164,16 +173,33 @@ class StudyPlannerAgent:
         # Record user message in session conversation history
         self.conversation.add_message(role="user", content=user_input)
 
-        # Snapshot retrieved persistent memories at the start of this run
-        retrieved_memories = {e.key: e.value for e in self.memory_store.get_all()}
+        # Safely retrieve relevant persistent memories for this specific request (Commit 15)
+        try:
+            max_rel = getattr(settings, "memory_max_relevant", 5)
+            relevant_entries = self.memory_store.retrieve_relevant(user_input, limit=max_rel)
+        except Exception:
+            # Memory retrieval failure must never crash the Agent
+            relevant_entries = []
 
-        # Initialise Structured Execution Trace (Commit 14)
+        retrieved_memories = {e.key: e.value for e in relevant_entries}
+
+        # Initialise Structured Execution Trace (Commit 14 + 15)
         exec_trace = ExecutionTrace(user_input=user_input)
         exec_trace.add_event(
             TraceEvent(
                 event=TraceEventType.EXECUTION_STARTED,
                 step=0,
-                details={"retrieved_memories": retrieved_memories},
+                details={"user_input": user_input},
+            )
+        )
+        exec_trace.add_event(
+            TraceEvent(
+                event=TraceEventType.MEMORY_RETRIEVED,
+                step=0,
+                details={
+                    "count": len(relevant_entries),
+                    "memories": retrieved_memories,
+                },
             )
         )
 
@@ -185,7 +211,7 @@ class StudyPlannerAgent:
             state.current_step += 1
 
             # Build fresh system prompt with latest memory and conversation context
-            system_prompt = self._build_system_prompt()
+            system_prompt = self._build_system_prompt(relevant_memories=relevant_entries)
 
             # ----------------------------------------------------------
             # 1. PLAN — Ask LLM for next decision

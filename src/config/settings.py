@@ -193,6 +193,19 @@ class Settings:
         except ValueError:
             return 50
 
+    @property
+    def memory_max_relevant(self) -> int:
+        """
+        Maximum number of relevant memory entries to inject into the Agent context per run.
+        Defaults to 5.
+        """
+        raw = os.environ.get("MEMORY_MAX_RELEVANT", "5")
+        try:
+            value = int(raw)
+            return value if value > 0 else 5
+        except ValueError:
+            return 5
+
     # ── Verification helper ───────────────────────────────────────────────────
 
     def status(self) -> dict[str, str]:
@@ -226,6 +239,7 @@ class Settings:
             "URGENCY_THRESHOLD_HOURS":   str(self.urgency_threshold_hours),
             "MEMORY_FILE_PATH":          self.memory_file_path,
             "MEMORY_MAX_ENTRIES":        str(self.memory_max_entries),
+            "MEMORY_MAX_RELEVANT":       str(self.memory_max_relevant),
             "CONVERSATION_MAX_MESSAGES": str(self.conversation_max_messages),
         }
 
