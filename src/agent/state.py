@@ -13,7 +13,7 @@ What this module does
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, List
+from typing import Any
 
 
 @dataclass
@@ -42,6 +42,15 @@ class AgentStepTrace:
     def __str__(self) -> str:
         if self.decision == "tool_call":
             status_str = "SUCCESS" if self.success else "FAILED"
+            if self.tool_name == "save_memory" and self.arguments:
+                k = self.arguments.get("key", "")
+                v = self.arguments.get("value", "")
+                return (
+                    f"STEP {self.step} [ACT: save_memory]\n"
+                    f"  MEMORY ACTION: save_memory\n"
+                    f"  MEMORY SAVED: {k} = {v}\n"
+                    f"  Observation ({status_str}): {self.observation}"
+                )
             return (
                 f"STEP {self.step} [ACT: {self.tool_name}]\n"
                 f"  Arguments: {self.arguments}\n"

@@ -73,3 +73,7 @@ docs/
 *.log
 *.tmp
 *.bak
+
+# ── Persistent Agent Memory ────────────────────────────────────────────────────
+# data/memory.json stores user preferences — keep out of version control
+data/memory.json

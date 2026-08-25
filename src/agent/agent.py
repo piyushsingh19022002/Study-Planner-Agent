@@ -1,23 +1,20 @@
 """
 src/agent/agent.py
 ===================
-StudyPlannerAgent — Orchestrates the Plan -> Act -> Observe loop.
+StudyPlannerAgent — Orchestrates the Plan -> Act -> Observe loop
+with Conversation History and Persistent Memory integration.
 
-Architecture
-------------
+Architecture (Commit 12)
+------------------------
                    StudyPlannerAgent
                           │
-            ┌─────────────┴─────────────┐
-            ↓                           ↓
-       LLMClient                   ToolRegistry
-   (generate prompt +           (execute_tool: add_task,
-     tool definitions)            schedule_tasks, etc.)
-            │                           │
-            └─────────────┬─────────────┘
-                          ↓
-                      Observation
-                          ↓
-                      PLAN AGAIN
+         ┌────────────────┼────────────────┐
+         ↓                ↓                ↓
+    LLMClient       ToolRegistry      Memory Layer
+ (Groq / Ollama)  (execute_tool)  ┌──────────────────┐
+                                  │ ConversationHistory│ (session)
+                                  │ AgentMemoryStore  │ (persistent)
+                                  └──────────────────┘
 """
 
 from __future__ import annotations
@@ -28,22 +25,37 @@ from typing import Any
 from src.agent.result import AgentResult
 from src.agent.state import AgentState, AgentStepTrace
 from src.config.settings import settings
-from src.llm import LLMClient, LLMError, LLMResponse, LLMToolCall
+from src.llm import LLMClient, LLMError, LLMResponse
+from src.memory.conversation import ConversationHistory
+from src.memory.store import AgentMemoryStore
 from src.memory.task_memory import TaskMemory
 from src.tools.registry import ToolRegistry, create_default_registry
 
 
 class StudyPlannerAgent:
     """
-    Orchestrates user requests through the Plan -> Act -> Observe loop.
+    Orchestrates user requests through the Plan -> Act -> Observe loop,
+    with short-term ConversationHistory and long-term AgentMemoryStore support.
     """
 
-    DEFAULT_SYSTEM_PROMPT = (
+    BASE_SYSTEM_PROMPT = (
         "You are an autonomous Study Planner Agent.\n"
-        "Your goal is to help students manage study tasks and generate study schedules.\n"
-        "You have access to tools such as 'add_task' and 'schedule_tasks'.\n"
-        "Use the tools whenever necessary to fulfill the user request.\n"
-        "Once all necessary tools have executed, provide a clear final natural language response to the user."
+        "Your goal is to help students manage study tasks, remember study preferences across sessions, and generate personalized study schedules.\n\n"
+        "You have access to the following tools via the Tool Registry:\n"
+        "- 'add_task': Add a study task to the planner (name, due, estimated_hours, priority)\n"
+        "- 'schedule_tasks': Generate an optimal study schedule from pending tasks in memory\n"
+        "- 'save_memory': Save a user preference or useful constraint to persistent memory\n"
+        "- 'get_memory': Retrieve a specific stored memory by key\n"
+        "- 'delete_memory': Delete a stored memory by key\n"
+        "- 'list_memories': List all stored memory entries\n\n"
+        "CRITICAL RULES:\n"
+        "1. SAVING PREFERENCES: Whenever the user states a study preference, habit, constraint, or recurring fact "
+        "(e.g. 'I prefer studying DSA for 2 hours every evening', 'I study 3 hours daily'), you MUST call 'save_memory' "
+        "to store each key/value pair (e.g. preferred_subject='DSA', daily_study_duration='2 hours', preferred_study_time='evening') "
+        "BEFORE providing your final answer. Do NOT just verbally acknowledge preferences in text.\n"
+        "2. USING SAVED PREFERENCES: When the user asks for a study plan or schedule (e.g. 'Create my study plan for today'), "
+        "always refer to and incorporate the stored preferences in Persistent Memory into your response.\n"
+        "3. Once all necessary tool calls are executed, provide a helpful and personalized final response to the user."
     )
 
     def __init__(
@@ -51,6 +63,9 @@ class StudyPlannerAgent:
         llm: LLMClient | None = None,
         registry: ToolRegistry | None = None,
         memory: TaskMemory | None = None,
+        task_memory: TaskMemory | None = None,
+        memory_store: AgentMemoryStore | None = None,
+        conversation: ConversationHistory | None = None,
         max_steps: int | None = None,
     ) -> None:
         """
@@ -58,19 +73,67 @@ class StudyPlannerAgent:
 
         Parameters
         ----------
-        llm       : Provider-independent LLMClient instance (defaults to LLMClient())
-        registry  : ToolRegistry instance (defaults to create_default_registry(memory))
-        memory    : TaskMemory instance
-        max_steps : Maximum iterations allowed before stopping (defaults to settings.max_agent_steps)
+        llm           : Provider-independent LLMClient (defaults to LLMClient())
+        registry      : ToolRegistry (defaults to create_default_registry(task_memory, memory_store))
+        memory        : In-memory TaskMemory for study tasks (alias for task_memory)
+        task_memory   : In-memory TaskMemory for study tasks
+        memory_store  : Persistent AgentMemoryStore for user preferences
+        conversation  : Short-term ConversationHistory (session-scoped)
+        max_steps     : Maximum iterations before stopping (defaults to settings.max_agent_steps)
         """
         self.llm = llm if llm is not None else LLMClient()
-        self.memory = memory if memory is not None else TaskMemory()
-        self.registry = registry if registry is not None else create_default_registry(self.memory)
+        self.task_memory = task_memory if task_memory is not None else (memory if memory is not None else TaskMemory())
+        self.memory_store = memory_store if memory_store is not None else AgentMemoryStore()
+        self.conversation = conversation if conversation is not None else ConversationHistory()
+
+        if registry is not None:
+            self.registry = registry
+        else:
+            self.registry = create_default_registry(
+                memory=self.task_memory,
+                memory_store=self.memory_store,
+            )
 
         if max_steps is not None and max_steps > 0:
             self.max_steps = max_steps
         else:
             self.max_steps = settings.max_agent_steps
+
+    # Keep the old `memory` property alias for backward compatibility
+    @property
+    def memory(self) -> TaskMemory:
+        return self.task_memory
+
+    def _build_system_prompt(self) -> str:
+        """
+        Build an enriched system prompt including:
+        1. Base agent instructions and tool guidelines
+        2. Persistent memory context (if any entries exist in storage)
+        3. Recent conversation history (if any messages exist in current session)
+        """
+        parts = [self.BASE_SYSTEM_PROMPT]
+
+        # 1. Retrieve and inject persistent memory
+        mem_entries = self.memory_store.get_all()
+        if mem_entries:
+            mem_lines = [f"- {e.key} = {e.value}" for e in mem_entries]
+            parts.append(
+                f"\n--- Persistent Memory ({len(mem_entries)} entries loaded from storage) ---\n"
+                "The user has the following saved preferences from previous sessions:\n"
+                + "\n".join(mem_lines)
+                + "\nAlways use these preferences when creating tasks, schedules, or study plans."
+            )
+
+        # 2. Retrieve and inject short-term session conversation history
+        conv_messages = self.conversation.get_messages()
+        if conv_messages:
+            conv_lines = [f"[{m.role}]: {m.content}" for m in conv_messages]
+            parts.append(
+                f"\n--- Recent Conversation History ({len(conv_messages)} messages) ---\n"
+                + "\n".join(conv_lines)
+            )
+
+        return "\n".join(parts)
 
     def run(self, user_input: str) -> AgentResult:
         """
@@ -78,30 +141,42 @@ class StudyPlannerAgent:
 
         Flow
         ----
-        1. PLAN : Ask LLM what to do next (with available tool schemas).
-        2. ACT  : If LLM requests a tool, execute it via ToolRegistry.
-        3. OBSERVE : Record tool result and append observation to context.
-        4. Repeat until LLM provides a final text response, max_steps is reached, or an unrecoverable error occurs.
+        1. Record user message in ConversationHistory.
+        2. Retrieve stored memories from AgentMemoryStore.
+        3. Build enriched system prompt (persistent memory + conversation history).
+        4. PLAN: Ask LLM what to do next (with available tool schemas).
+        5. ACT:  If LLM requests a tool, execute it via ToolRegistry.
+        6. OBSERVE: Record tool result and append observation to context.
+        7. Repeat until LLM provides a final text response, max_steps is reached, or an error occurs.
+        8. Record assistant response in ConversationHistory.
 
         Returns
         -------
         AgentResult
-            Structured result containing final_response, status, steps_taken, and trace.
+            Structured result containing final_response, status, steps_taken, trace, and retrieved_memories.
         """
-        state = AgentState(user_input=user_input, max_steps=self.max_steps, status="running")
+        # Record user message in session conversation history
+        self.conversation.add_message(role="user", content=user_input)
 
+        # Snapshot retrieved persistent memories at the start of this run
+        retrieved_memories = {e.key: e.value for e in self.memory_store.get_all()}
+
+        state = AgentState(user_input=user_input, max_steps=self.max_steps, status="running")
         current_context = user_input
         tool_schemas = self.registry.get_schemas() if self.registry.list_tools() else None
 
         while state.current_step < state.max_steps:
             state.current_step += 1
 
-            # --------------------------------------------------------------
+            # Build fresh system prompt with latest memory and conversation context
+            system_prompt = self._build_system_prompt()
+
+            # ----------------------------------------------------------
             # 1. PLAN — Ask LLM for next decision
-            # --------------------------------------------------------------
+            # ----------------------------------------------------------
             try:
                 llm_response: LLMResponse = self.llm.generate(
-                    system_prompt=self.DEFAULT_SYSTEM_PROMPT,
+                    system_prompt=system_prompt,
                     user_prompt=current_context,
                     tools=tool_schemas,
                 )
@@ -120,17 +195,12 @@ class StudyPlannerAgent:
                     status=state.status,
                     steps_taken=state.current_step,
                     trace=state.trace,
+                    retrieved_memories=retrieved_memories,
                 )
 
-            # Check if LLM provided a final response or requested a tool
             if not llm_response.has_tool_calls:
-                # ----------------------------------------------------------
-                # STOP CONDITION 1: Final response produced by LLM
-                # ----------------------------------------------------------
-                final_text = str(llm_response).strip()
-                if not final_text:
-                    final_text = "Task processed successfully."
-
+                # STOP: Final response produced by LLM
+                final_text = str(llm_response).strip() or "Task processed successfully."
                 state.status = "completed"
                 state.final_response = final_text
                 state.add_trace_step(
@@ -140,27 +210,28 @@ class StudyPlannerAgent:
                         response=final_text,
                     )
                 )
+                # Record assistant reply in conversation history
+                self.conversation.add_message(role="assistant", content=final_text)
                 return AgentResult(
                     final_response=state.final_response,
                     status=state.status,
                     steps_taken=state.current_step,
                     trace=state.trace,
+                    retrieved_memories=retrieved_memories,
                 )
 
-            # --------------------------------------------------------------
-            # 2. ACT & 3. OBSERVE — Execute requested tool(s) and record result
-            # --------------------------------------------------------------
+            # ----------------------------------------------------------
+            # 2. ACT & 3. OBSERVE — Execute requested tools, record observations
+            # ----------------------------------------------------------
             step_observations: list[str] = []
 
             for tool_call in llm_response.tool_calls:
                 tool_name = tool_call.name
                 arguments = tool_call.arguments
 
-                # ACT: Execute registered tool via ToolRegistry (never uses eval/exec)
                 tool_result = self.registry.execute_tool(tool_name, arguments)
-
-                # OBSERVE: Capture observation
                 obs_content = tool_result.to_message_content()
+
                 step_observations.append(
                     f"Tool: '{tool_name}' | Arguments: {json.dumps(arguments)} | "
                     f"Success: {tool_result.success} | Result: {obs_content}"
@@ -177,18 +248,17 @@ class StudyPlannerAgent:
                     )
                 )
 
-            # Update context for next iteration (PLAN AGAIN)
             obs_block = "\n".join(step_observations)
             current_context = (
                 f"{current_context}\n\n"
                 f"--- Observation (Step {state.current_step}) ---\n"
                 f"{obs_block}\n\n"
-                f"What should the Agent do next? If no more actions are needed, provide the final response."
+                f"What should the Agent do next? If all necessary actions are complete, provide your final response to the user."
             )
 
-        # ------------------------------------------------------------------
+        # ----------------------------------------------------------
         # STOP CONDITION 2: Maximum steps reached
-        # ------------------------------------------------------------------
+        # ----------------------------------------------------------
         state.status = "max_steps_exceeded"
         state.final_response = (
             f"Agent stopped because the maximum number of steps ({self.max_steps}) was reached."
@@ -198,4 +268,5 @@ class StudyPlannerAgent:
             status=state.status,
             steps_taken=state.current_step,
             trace=state.trace,
+            retrieved_memories=retrieved_memories,
         )

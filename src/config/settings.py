@@ -157,6 +157,42 @@ class Settings:
         except ValueError:
             return 48.0
 
+    # ── Persistent Memory ─────────────────────────────────────────────────────
+
+    @property
+    def memory_file_path(self) -> str:
+        """
+        Path to the JSON file used by AgentMemoryStore for persistent storage.
+        Defaults to data/memory.json.
+        """
+        return os.environ.get("MEMORY_FILE_PATH", "data/memory.json").strip()
+
+    @property
+    def memory_max_entries(self) -> int:
+        """
+        Maximum number of entries AgentMemoryStore can hold before oldest is evicted.
+        Defaults to 100.
+        """
+        raw = os.environ.get("MEMORY_MAX_ENTRIES", "100")
+        try:
+            value = int(raw)
+            return value if value > 0 else 100
+        except ValueError:
+            return 100
+
+    @property
+    def conversation_max_messages(self) -> int:
+        """
+        Maximum messages kept in ConversationHistory per session.
+        Defaults to 50.
+        """
+        raw = os.environ.get("CONVERSATION_MAX_MESSAGES", "50")
+        try:
+            value = int(raw)
+            return value if value > 0 else 50
+        except ValueError:
+            return 50
+
     # ── Verification helper ───────────────────────────────────────────────────
 
     def status(self) -> dict[str, str]:
@@ -180,14 +216,17 @@ class Settings:
             }
         """
         return {
-            "LLM_PROVIDER":            self.llm_provider,
-            "GROQ_API_KEY":            "configured" if self.groq_api_key else "NOT SET",
-            "GROQ_MODEL":              self.groq_model or "NOT SET",
-            "OLLAMA_BASE_URL":         self.ollama_base_url,
-            "OLLAMA_MODEL":            self.ollama_model or "NOT SET",
-            "MAX_AGENT_STEPS":         str(self.max_agent_steps),
-            "DEFAULT_DAILY_HOURS":     str(self.default_daily_hours),
-            "URGENCY_THRESHOLD_HOURS": str(self.urgency_threshold_hours),
+            "LLM_PROVIDER":              self.llm_provider,
+            "GROQ_API_KEY":              "configured" if self.groq_api_key else "NOT SET",
+            "GROQ_MODEL":                self.groq_model or "NOT SET",
+            "OLLAMA_BASE_URL":           self.ollama_base_url,
+            "OLLAMA_MODEL":              self.ollama_model or "NOT SET",
+            "MAX_AGENT_STEPS":           str(self.max_agent_steps),
+            "DEFAULT_DAILY_HOURS":       str(self.default_daily_hours),
+            "URGENCY_THRESHOLD_HOURS":   str(self.urgency_threshold_hours),
+            "MEMORY_FILE_PATH":          self.memory_file_path,
+            "MEMORY_MAX_ENTRIES":        str(self.memory_max_entries),
+            "CONVERSATION_MAX_MESSAGES": str(self.conversation_max_messages),
         }
 
 

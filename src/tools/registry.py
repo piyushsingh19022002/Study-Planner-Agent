@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Callable
 
+from src.memory.store import AgentMemoryStore
 from src.memory.task_memory import TaskMemory
 from src.models.task import Priority
 from src.tools.base import Tool, ToolResult
@@ -138,13 +139,20 @@ class ToolRegistry:
         return tool.execute(**arguments)
 
 
-def create_default_registry(memory: TaskMemory | None = None) -> ToolRegistry:
+def create_default_registry(
+    memory: TaskMemory | None = None,
+    memory_store: AgentMemoryStore | None = None,
+) -> ToolRegistry:
     """
     Factory creating a ToolRegistry pre-populated with application tools.
 
     Tools registered:
         - add_task       : Add a study task to TaskMemory
         - schedule_tasks : Generate a study schedule from pending tasks
+        - save_memory    : Persist a key/value preference to AgentMemoryStore
+        - get_memory     : Retrieve a stored memory entry
+        - delete_memory  : Remove a stored memory entry
+        - list_memories  : List all stored memory entries
     """
     registry = ToolRegistry()
     task_mem = memory if memory is not None else TaskMemory()
@@ -264,5 +272,11 @@ def create_default_registry(memory: TaskMemory | None = None) -> ToolRegistry:
             func=_schedule_tasks_wrapper,
         )
     )
+
+    # Register memory tools (Commit 12)
+    if memory_store is not None:
+        from src.tools.memory_tools import create_memory_tools  # local import to avoid circular
+        for mem_tool in create_memory_tools(memory_store):
+            registry.register(mem_tool)
 
     return registry

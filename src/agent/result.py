@@ -6,7 +6,8 @@ Structured result returned upon completion of the Agent loop.
 What this module does
 ---------------------
 - Defines AgentResult representing the final output of the StudyPlannerAgent.
-- Provides format_trace() for displaying human-readable multi-step execution traces.
+- Provides format_trace() for displaying human-readable multi-step execution traces,
+  including any persistent memories retrieved before execution.
 """
 
 from __future__ import annotations
@@ -23,23 +24,34 @@ class AgentResult:
 
     Fields
     ------
-    final_response : The natural language answer produced for the user
-    status         : Execution status ('completed', 'max_steps_exceeded', 'error')
-    steps_taken    : Total iteration steps executed
-    trace          : Structured step execution trace list
+    final_response     : The natural language answer produced for the user
+    status             : Execution status ('completed', 'max_steps_exceeded', 'error')
+    steps_taken        : Total iteration steps executed
+    trace              : Structured step execution trace list
+    retrieved_memories : Key/value pairs loaded from persistent memory at start of run
     """
     final_response: str
     status: str
     steps_taken: int
     trace: list[AgentStepTrace] = field(default_factory=list)
+    retrieved_memories: dict[str, str] = field(default_factory=dict)
 
     def format_trace(self) -> str:
         """
         Return a clean, human-readable multi-step execution trace string.
+        Includes retrieved persistent memory context when available.
         """
-        lines = [
+        lines = []
+
+        if self.retrieved_memories:
+            lines.append("MEMORY RETRIEVED:")
+            for k, v in self.retrieved_memories.items():
+                lines.append(f"  {k} = {v}")
+            lines.append("")
+
+        lines.append(
             f"=== AGENT EXECUTION TRACE (Status: {self.status.upper()}, Steps: {self.steps_taken}) ==="
-        ]
+        )
         for t in self.trace:
             lines.append(str(t))
         return "\n".join(lines)

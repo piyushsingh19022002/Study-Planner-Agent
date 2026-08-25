@@ -1,10 +1,19 @@
 # src/memory/__init__.py
-# Exposes the TaskMemory class and its TaskNotFoundError at the package level.
-#
-# Usage:
-#   from src.memory import TaskMemory, TaskNotFoundError
-#   from src.memory.task_memory import TaskMemory, TaskNotFoundError  # equivalent
+# Exposes all memory classes at the package level.
 
+from src.memory.conversation import ConversationHistory          # noqa: F401
+from src.memory.models import ConversationMessage, MemoryEntry  # noqa: F401
+from src.memory.store import AgentMemoryStore                   # noqa: F401
 from src.memory.task_memory import TaskMemory, TaskNotFoundError  # noqa: F401
 
-__all__ = ["TaskMemory", "TaskNotFoundError"]
+__all__ = [
+    # Task storage (Commit 6)
+    "TaskMemory",
+    "TaskNotFoundError",
+    # Conversation history (Commit 12)
+    "ConversationHistory",
+    "ConversationMessage",
+    # Persistent memory (Commit 12)
+    "AgentMemoryStore",
+    "MemoryEntry",
+]
