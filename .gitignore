@@ -77,3 +77,10 @@ docs/
 # ── Persistent Agent Memory ────────────────────────────────────────────────────
 # data/memory.json stores user preferences — keep out of version control
 data/memory.json
+
+# ── Frontend (Commit 20) ───────────────────────────────────────────────────────
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
