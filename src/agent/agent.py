@@ -2,24 +2,25 @@
 src/agent/agent.py
 ===================
 StudyPlannerAgent — Orchestrates the Plan -> Act -> Observe loop
-with Execution Safety Guards, Structured Tracing, and Persistent Memory.
+with Execution Safety Guards, Structured Tracing, Persistent Memory,
+and Multi-Turn Conversation Context (Commit 16).
 
-Architecture (Commit 14)
+Architecture (Commit 16)
 ------------------------
                    StudyPlannerAgent
                           │
          ┌────────────────┼────────────────┐
          ↓                ↓                ↓
     LLMClient       ToolRegistry      Memory Layer
- (Groq / Ollama)  (execute_tool)  ┌──────────────────┐
-        │                │        │ ConversationHistory│ (session)
-        └────────┬───────┘        │ AgentMemoryStore  │ (persistent)
-                 ↓                └──────────────────┘
+ (Groq / Ollama)  (execute_tool)  ┌───────────────────────────┐
+        │                │        │ ConversationHistory       │ (multi-turn session/persisted)
+        └────────┬───────┘        │ AgentMemoryStore (KV fact)│ (cross-session persistent)
+                 ↓                └───────────────────────────┘
       [Safety Guarded Loop]
        - Max Steps Guard
        - Malformed Call Guard
        - Exception Safe Execution
-       - Structured ExecutionTrace (Commit 14)
+       - Structured ExecutionTrace & Multi-Turn Context
 """
 
 from __future__ import annotations
@@ -42,7 +43,8 @@ from src.tools.registry import ToolRegistry, create_default_registry
 class StudyPlannerAgent:
     """
     Orchestrates user requests through the Plan -> Act -> Observe loop
-    with safety limits, crash protection, persistent memory, and structured tracing.
+    with safety limits, crash protection, persistent memory, structured tracing,
+    and multi-turn conversation context.
     """
 
     BASE_SYSTEM_PROMPT = (
@@ -60,8 +62,8 @@ class StudyPlannerAgent:
         "(e.g. 'I prefer studying DSA for 2 hours every evening', 'I study 3 hours daily'), you MUST call 'save_memory' "
         "to store each key/value pair (e.g. preferred_subject='DSA', daily_study_duration='2 hours', preferred_study_time='evening') "
         "BEFORE providing your final answer. Do NOT just verbally acknowledge preferences in text.\n"
-        "2. USING SAVED PREFERENCES: When the user asks for a study plan or schedule (e.g. 'Create my study plan for today'), "
-        "always refer to and incorporate the stored preferences in Persistent Memory into your response.\n"
+        "2. USING SAVED PREFERENCES & CONVERSATION CONTEXT: When the user asks for a study plan or schedule (e.g. 'Create my study plan for today'), "
+        "always incorporate the stored preferences in Persistent Memory AND any context given in earlier conversation turns into your response.\n"
         "3. Once all necessary tool calls are executed, provide a helpful and personalized final response to the user."
     )
 
@@ -73,25 +75,34 @@ class StudyPlannerAgent:
         task_memory: TaskMemory | None = None,
         memory_store: AgentMemoryStore | None = None,
         conversation: ConversationHistory | None = None,
+        conversation_id: str | None = None,
         max_steps: int | None = None,
     ) -> None:
         """
-        Initialise the Agent with execution safety limits, memory layers, and tracing.
+        Initialise the Agent with execution safety limits, memory layers, tracing, and multi-turn context.
 
         Parameters
         ----------
-        llm           : Provider-independent LLMClient (defaults to LLMClient())
-        registry      : ToolRegistry (defaults to create_default_registry(task_memory, memory_store))
-        memory        : In-memory TaskMemory for study tasks (alias for task_memory)
-        task_memory   : In-memory TaskMemory for study tasks
-        memory_store  : Persistent AgentMemoryStore for user preferences
-        conversation  : Short-term ConversationHistory (session-scoped)
-        max_steps     : Maximum iterations before safety stop (defaults to settings.max_agent_steps)
+        llm             : Provider-independent LLMClient (defaults to LLMClient())
+        registry        : ToolRegistry (defaults to create_default_registry(task_memory, memory_store))
+        memory          : In-memory TaskMemory for study tasks (alias for task_memory)
+        task_memory     : In-memory TaskMemory for study tasks
+        memory_store    : Persistent AgentMemoryStore for user preferences
+        conversation    : Multi-turn ConversationHistory instance
+        conversation_id : Optional ID for the conversation (used if conversation is not passed)
+        max_steps       : Maximum iterations before safety stop (defaults to settings.max_agent_steps)
         """
         self.llm = llm if llm is not None else LLMClient()
         self.task_memory = task_memory if task_memory is not None else (memory if memory is not None else TaskMemory())
         self.memory_store = memory_store if memory_store is not None else AgentMemoryStore()
-        self.conversation = conversation if conversation is not None else ConversationHistory()
+
+        if conversation is not None:
+            self.conversation = conversation
+        else:
+            self.conversation = ConversationHistory(
+                conversation_id=conversation_id,
+                max_messages=settings.conversation_max_messages,
+            )
 
         if registry is not None:
             self.registry = registry
@@ -105,6 +116,11 @@ class StudyPlannerAgent:
             self.max_steps = max_steps
         else:
             self.max_steps = settings.max_agent_steps
+
+    @property
+    def conversation_id(self) -> str:
+        """Return the active conversation identifier."""
+        return self.conversation.conversation_id
 
     @property
     def memory(self) -> TaskMemory:
@@ -136,20 +152,26 @@ class StudyPlannerAgent:
                 + "\nAlways use these preferences when creating tasks, schedules, or study plans."
             )
 
-        # 2. Retrieve and inject short-term session conversation history
-        conv_messages = self.conversation.get_messages()
+        # 2. Retrieve and inject short-term session conversation history (Commit 16)
+        max_conv = getattr(settings, "conversation_max_messages", 50)
+        conv_messages = self.conversation.get_messages(limit=max_conv)
         if conv_messages:
             conv_lines = [f"[{m.role}]: {m.content}" for m in conv_messages]
             parts.append(
                 f"\n--- Recent Conversation History ({len(conv_messages)} messages) ---\n"
+                "[Context Only: Prior conversational turns in this multi-turn session]\n"
                 + "\n".join(conv_lines)
             )
 
         return "\n".join(parts)
 
-    def run(self, user_input: str) -> AgentResult:
+    def run(self, user_input: str, conversation_id: str | None = None) -> AgentResult:
         """
         Execute the Plan -> Act -> Observe loop for the given user request.
+
+        Multi-Turn Context (Commit 16):
+        -------------------------------
+        Maintains conversation history under `self.conversation_id` across turns.
 
         Memory-Aware Planning (Commit 15):
         -----------------------------------
@@ -158,18 +180,27 @@ class StudyPlannerAgent:
         Structured Tracing:
         -------------------
         Records a complete, serializable ExecutionTrace tracking:
-        - EXECUTION_STARTED & MEMORY_RETRIEVED
+        - EXECUTION_STARTED & CONVERSATION_LOADED & MEMORY_RETRIEVED
         - DECISION (tool calls vs final response)
         - TOOL_CALL & TOOL_RESULT / TOOL_ERROR
-        - FINAL_RESPONSE
+        - FINAL_RESPONSE & MESSAGE_STORED
         - TERMINATED (completed, max_steps_reached, error)
 
         Returns
         -------
         AgentResult
             Structured result containing final_response, status, steps_taken,
-            legacy trace, retrieved_memories, and modern execution_trace.
+            legacy trace, retrieved_memories, execution_trace, and conversation_id.
         """
+        # Switch conversation if explicit new conversation_id provided
+        if conversation_id and conversation_id.strip() != self.conversation.conversation_id:
+            self.conversation = ConversationHistory(
+                conversation_id=conversation_id,
+                max_messages=settings.conversation_max_messages,
+            )
+
+        prior_msg_count = self.conversation.count()
+
         # Record user message in session conversation history
         self.conversation.add_message(role="user", content=user_input)
 
@@ -183,13 +214,29 @@ class StudyPlannerAgent:
 
         retrieved_memories = {e.key: e.value for e in relevant_entries}
 
-        # Initialise Structured Execution Trace (Commit 14 + 15)
-        exec_trace = ExecutionTrace(user_input=user_input)
+        # Initialise Structured Execution Trace (Commit 14 + 15 + 16)
+        exec_trace = ExecutionTrace(
+            user_input=user_input,
+            conversation_id=self.conversation.conversation_id,
+        )
         exec_trace.add_event(
             TraceEvent(
                 event=TraceEventType.EXECUTION_STARTED,
                 step=0,
-                details={"user_input": user_input},
+                details={
+                    "user_input": user_input,
+                    "conversation_id": self.conversation.conversation_id,
+                },
+            )
+        )
+        exec_trace.add_event(
+            TraceEvent(
+                event=TraceEventType.CONVERSATION_LOADED,
+                step=0,
+                details={
+                    "conversation_id": self.conversation.conversation_id,
+                    "prior_messages_count": prior_msg_count,
+                },
             )
         )
         exec_trace.add_event(
@@ -251,6 +298,7 @@ class StudyPlannerAgent:
                     trace=state.trace,
                     retrieved_memories=retrieved_memories,
                     execution_trace=exec_trace,
+                    conversation_id=self.conversation.conversation_id,
                 )
 
             # Check if LLM produced a final response or requested tools
@@ -265,6 +313,7 @@ class StudyPlannerAgent:
                         response=final_text,
                     )
                 )
+                # Store assistant message in conversation history (Commit 16)
                 self.conversation.add_message(role="assistant", content=final_text)
 
                 # Record decision and final response in structured trace
@@ -280,6 +329,16 @@ class StudyPlannerAgent:
                         event=TraceEventType.FINAL_RESPONSE,
                         step=state.current_step,
                         response=final_text,
+                    )
+                )
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.MESSAGE_STORED,
+                        step=state.current_step,
+                        details={
+                            "role": "assistant",
+                            "conversation_id": self.conversation.conversation_id,
+                        },
                     )
                 )
                 exec_trace.status = "completed"
@@ -301,6 +360,7 @@ class StudyPlannerAgent:
                     trace=state.trace,
                     retrieved_memories=retrieved_memories,
                     execution_trace=exec_trace,
+                    conversation_id=self.conversation.conversation_id,
                 )
 
             # Record tool calls decision event in structured trace
@@ -428,4 +488,5 @@ class StudyPlannerAgent:
             trace=state.trace,
             retrieved_memories=retrieved_memories,
             execution_trace=exec_trace,
+            conversation_id=self.conversation.conversation_id,
         )

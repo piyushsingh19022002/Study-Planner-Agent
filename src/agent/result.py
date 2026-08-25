@@ -8,6 +8,7 @@ What this module does
 - Defines AgentResult representing the final output of the StudyPlannerAgent.
 - Holds both legacy AgentStepTrace list (for terminal rendering) and
   modern ExecutionTrace (for JSON serialization & API/frontend integration).
+- Exposes conversation_id for multi-turn conversation tracking.
 - Provides format_trace() for displaying human-readable multi-step execution traces,
   including any persistent memories retrieved before execution.
 """
@@ -35,6 +36,7 @@ class AgentResult:
     trace              : Structured step execution trace list (AgentStepTrace)
     retrieved_memories : Key/value pairs loaded from persistent memory at start of run
     execution_trace    : Full ExecutionTrace model containing structured TraceEvents
+    conversation_id    : Identifier of the active multi-turn conversation
     """
     final_response: str
     status: str
@@ -42,6 +44,7 @@ class AgentResult:
     trace: list[AgentStepTrace] = field(default_factory=list)
     retrieved_memories: dict[str, str] = field(default_factory=dict)
     execution_trace: ExecutionTrace | None = None
+    conversation_id: str | None = None
 
     def format_trace(self) -> str:
         """
@@ -66,6 +69,7 @@ class AgentResult:
     def to_dict(self) -> dict[str, Any]:
         """Serialize AgentResult to dictionary."""
         d: dict[str, Any] = {
+            "conversation_id": self.conversation_id,
             "final_response": self.final_response,
             "status": self.status,
             "steps_taken": self.steps_taken,

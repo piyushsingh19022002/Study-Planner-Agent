@@ -10,13 +10,16 @@ What this module does
 - Defines ExecutionTrace: A complete, serializable trace of an entire agent run.
 
 Event Types:
-  - execution_started : User request received, execution begun
-  - decision          : LLM produced a decision (tool calls vs final text)
-  - tool_call         : Tool invoked with validated arguments
-  - tool_result       : Tool executed successfully with structured output
-  - tool_error        : Tool failed due to invalid args, missing tool, or exception
-  - final_response    : Agent generated the final natural language answer
-  - terminated        : Execution ended (completed, max_steps_reached, error)
+  - execution_started   : User request received, execution begun
+  - conversation_loaded : Prior conversation history retrieved
+  - memory_retrieved    : Relevant persistent memories retrieved
+  - decision            : LLM produced a decision (tool calls vs final text)
+  - tool_call           : Tool invoked with validated arguments
+  - tool_result         : Tool executed successfully with structured output
+  - tool_error          : Tool failed due to invalid args, missing tool, or exception
+  - final_response      : Agent generated the final natural language answer
+  - message_stored      : Final assistant message stored to conversation history
+  - terminated          : Execution ended (completed, max_steps_reached, error)
 """
 
 from __future__ import annotations
@@ -31,12 +34,14 @@ from typing import Any
 class TraceEventType:
     """Standard event type constants for execution traces."""
     EXECUTION_STARTED = "execution_started"
+    CONVERSATION_LOADED = "conversation_loaded"
     MEMORY_RETRIEVED = "memory_retrieved"
     DECISION = "decision"
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"
     TOOL_ERROR = "tool_error"
     FINAL_RESPONSE = "final_response"
+    MESSAGE_STORED = "message_stored"
     TERMINATED = "terminated"
 
 
@@ -110,6 +115,7 @@ class ExecutionTrace:
     """
     user_input: str
     execution_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    conversation_id: str | None = None
     events: list[TraceEvent] = field(default_factory=list)
     status: str = "running"
     total_steps: int = 0
@@ -143,6 +149,7 @@ class ExecutionTrace:
         """
         return {
             "execution_id": self.execution_id,
+            "conversation_id": self.conversation_id,
             "user_input": self.user_input,
             "status": self.status,
             "total_steps": self.total_steps,
