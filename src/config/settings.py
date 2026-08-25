@@ -206,6 +206,19 @@ class Settings:
         except ValueError:
             return 5
 
+    @property
+    def max_reschedule_depth(self) -> int:
+        """
+        Maximum cascading depth for adaptive schedule rescheduling.
+        Defaults to 5.
+        """
+        raw = os.environ.get("MAX_RESCHEDULE_DEPTH", "5")
+        try:
+            value = int(raw)
+            return value if value > 0 else 5
+        except ValueError:
+            return 5
+
     # ── Verification helper ───────────────────────────────────────────────────
 
     def status(self) -> dict[str, str]:

@@ -39,6 +39,9 @@ def create_memory_tools(memory_store: AgentMemoryStore) -> list[Tool]:
     """
 
     def _save_memory(key: str, value: str) -> str:
+        existing = memory_store.get_memory(key=key)
+        if existing is not None and str(existing.value).strip() == str(value).strip():
+            return f"Memory already contains this value: [{existing.key}] = {existing.value}. No update needed."
         entry = memory_store.save_memory(key=key, value=value)
         return f"Memory saved: [{entry.key}] = {entry.value}"
 
@@ -67,7 +70,8 @@ def create_memory_tools(memory_store: AgentMemoryStore) -> list[Tool]:
             description=(
                 "Save a user preference, habit, constraint, or recurring fact to persistent memory so it is remembered across sessions. "
                 "You MUST call this tool whenever the user tells you a preference, study habit, preferred subject, study duration, or preferred time of day. "
-                "Examples: save_memory(key='preferred_subject', value='DSA'), save_memory(key='daily_study_duration', value='2 hours'), save_memory(key='preferred_study_time', value='evening')."
+                "Examples: save_memory(key='preferred_subject', value='DSA'), save_memory(key='daily_study_duration', value='2 hours'), save_memory(key='preferred_study_time', value='evening'). "
+                "Do NOT use memory to store complete schedules or tasks."
             ),
             parameters={
                 "type": "object",
@@ -88,7 +92,8 @@ def create_memory_tools(memory_store: AgentMemoryStore) -> list[Tool]:
         Tool(
             name="get_memory",
             description=(
-                "Retrieve a single stored memory entry by key from persistent storage. "
+                "Retrieve a single stored user preference or constraint by key from persistent storage (e.g. 'preferred_subject', 'daily_study_duration', 'target_exam'). "
+                "Only accepts a 'key' parameter. Do NOT use get_memory for retrieving schedules or task lists; use 'get_current_schedule' or 'list_tasks' instead. "
                 "Example: get_memory(key='preferred_subject')"
             ),
             parameters={
@@ -96,7 +101,7 @@ def create_memory_tools(memory_store: AgentMemoryStore) -> list[Tool]:
                 "properties": {
                     "key": {
                         "type": "string",
-                        "description": "The key to look up, e.g. 'preferred_subject'",
+                        "description": "The preference key to look up, e.g. 'preferred_subject', 'target_exam'",
                     },
                 },
                 "required": ["key"],

@@ -36,16 +36,31 @@ class TraceEventType:
     EXECUTION_STARTED = "execution_started"
     CONVERSATION_LOADED = "conversation_loaded"
     MEMORY_RETRIEVED = "memory_retrieved"
+    DATE_RESOLVED = "date_resolved"
     DECISION = "decision"
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"
     TOOL_ERROR = "tool_error"
+    TOOL_VALIDATION_FAILED = "tool_validation_failed"
+    TOOL_RETRY = "tool_retry"
+    DUPLICATE_ACTION_DETECTED = "duplicate_action_detected"
+    NO_PROGRESS_DETECTED = "no_progress_detected"
     CONFLICT_DETECTED = "conflict_detected"
     RESOLUTION_APPLIED = "resolution_applied"
     RESOLUTION_REJECTED = "resolution_rejected"
     USER_DECISION_REQUIRED = "user_decision_required"
+    RESCHEDULING_STARTED = "rescheduling_started"
+    AFFECTED_TASKS_IDENTIFIED = "affected_tasks_identified"
+    CANDIDATE_SLOTS_GENERATED = "candidate_slots_generated"
+    RESCHEDULING_APPLIED = "rescheduling_applied"
+    RESCHEDULING_FAILED = "rescheduling_failed"
+    RESCHEDULING_DEPTH_LIMIT_REACHED = "rescheduling_depth_limit_reached"
     FINAL_RESPONSE = "final_response"
     MESSAGE_STORED = "message_stored"
+    TOOL_ARGUMENT_NORMALIZED = "tool_argument_normalized"
+    SCHEDULE_VALIDATED = "schedule_validated"
+    AGENT_COMPLETED = "agent_completed"
+    AGENT_STOPPED = "agent_stopped"
     TERMINATED = "terminated"
 
 
@@ -145,6 +160,10 @@ class ExecutionTrace:
     def get_tool_errors(self) -> list[TraceEvent]:
         """Return all 'tool_error' events."""
         return self.get_events_by_type(TraceEventType.TOOL_ERROR)
+
+    def get_tool_validation_errors(self) -> list[TraceEvent]:
+        """Return all 'tool_validation_failed' events."""
+        return self.get_events_by_type(TraceEventType.TOOL_VALIDATION_FAILED)
 
     def to_dict(self) -> dict[str, Any]:
         """
