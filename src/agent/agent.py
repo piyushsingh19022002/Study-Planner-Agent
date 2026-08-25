@@ -2,9 +2,9 @@
 src/agent/agent.py
 ===================
 StudyPlannerAgent — Orchestrates the Plan -> Act -> Observe loop
-with Conversation History and Persistent Memory integration.
+with Execution Safety Guards, Conversation History, and Persistent Memory.
 
-Architecture (Commit 12)
+Architecture (Commit 13)
 ------------------------
                    StudyPlannerAgent
                           │
@@ -12,9 +12,13 @@ Architecture (Commit 12)
          ↓                ↓                ↓
     LLMClient       ToolRegistry      Memory Layer
  (Groq / Ollama)  (execute_tool)  ┌──────────────────┐
-                                  │ ConversationHistory│ (session)
-                                  │ AgentMemoryStore  │ (persistent)
-                                  └──────────────────┘
+        │                │        │ ConversationHistory│ (session)
+        └────────┬───────┘        │ AgentMemoryStore  │ (persistent)
+                 ↓                └──────────────────┘
+      [Safety Guarded Loop]
+       - Max Steps Guard
+       - Malformed Call Guard
+       - Exception Safe Execution
 """
 
 from __future__ import annotations
@@ -34,8 +38,8 @@ from src.tools.registry import ToolRegistry, create_default_registry
 
 class StudyPlannerAgent:
     """
-    Orchestrates user requests through the Plan -> Act -> Observe loop,
-    with short-term ConversationHistory and long-term AgentMemoryStore support.
+    Orchestrates user requests through the Plan -> Act -> Observe loop
+    with safety limits, crash protection, and memory support.
     """
 
     BASE_SYSTEM_PROMPT = (
@@ -69,7 +73,7 @@ class StudyPlannerAgent:
         max_steps: int | None = None,
     ) -> None:
         """
-        Initialise the Agent.
+        Initialise the Agent with execution safety limits and memory layers.
 
         Parameters
         ----------
@@ -79,7 +83,7 @@ class StudyPlannerAgent:
         task_memory   : In-memory TaskMemory for study tasks
         memory_store  : Persistent AgentMemoryStore for user preferences
         conversation  : Short-term ConversationHistory (session-scoped)
-        max_steps     : Maximum iterations before stopping (defaults to settings.max_agent_steps)
+        max_steps     : Maximum iterations before safety stop (defaults to settings.max_agent_steps)
         """
         self.llm = llm if llm is not None else LLMClient()
         self.task_memory = task_memory if task_memory is not None else (memory if memory is not None else TaskMemory())
@@ -99,9 +103,9 @@ class StudyPlannerAgent:
         else:
             self.max_steps = settings.max_agent_steps
 
-    # Keep the old `memory` property alias for backward compatibility
     @property
     def memory(self) -> TaskMemory:
+        """Backward compatibility alias for task_memory."""
         return self.task_memory
 
     def _build_system_prompt(self) -> str:
@@ -139,16 +143,13 @@ class StudyPlannerAgent:
         """
         Execute the Plan -> Act -> Observe loop for the given user request.
 
-        Flow
-        ----
-        1. Record user message in ConversationHistory.
-        2. Retrieve stored memories from AgentMemoryStore.
-        3. Build enriched system prompt (persistent memory + conversation history).
-        4. PLAN: Ask LLM what to do next (with available tool schemas).
-        5. ACT:  If LLM requests a tool, execute it via ToolRegistry.
-        6. OBSERVE: Record tool result and append observation to context.
-        7. Repeat until LLM provides a final text response, max_steps is reached, or an error occurs.
-        8. Record assistant response in ConversationHistory.
+        Safety Features:
+        ----------------
+        1. Max steps safety guard: Stops execution if current_step >= max_steps.
+        2. Malformed tool-call handling: Captures missing names and non-dict arguments.
+        3. Unknown tool handling: Captures unregistered tools as error observations.
+        4. Tool execution error handling: Catches runtime exceptions without crashing.
+        5. Provider independence: Works seamlessly across Groq and Ollama.
 
         Returns
         -------
@@ -198,8 +199,8 @@ class StudyPlannerAgent:
                     retrieved_memories=retrieved_memories,
                 )
 
+            # Check if LLM produced a final response or requested tools
             if not llm_response.has_tool_calls:
-                # STOP: Final response produced by LLM
                 final_text = str(llm_response).strip() or "Task processed successfully."
                 state.status = "completed"
                 state.final_response = final_text
@@ -210,7 +211,6 @@ class StudyPlannerAgent:
                         response=final_text,
                     )
                 )
-                # Record assistant reply in conversation history
                 self.conversation.add_message(role="assistant", content=final_text)
                 return AgentResult(
                     final_response=state.final_response,
@@ -221,19 +221,35 @@ class StudyPlannerAgent:
                 )
 
             # ----------------------------------------------------------
-            # 2. ACT & 3. OBSERVE — Execute requested tools, record observations
+            # 2. ACT & 3. OBSERVE — Execute requested tools with safety guards
             # ----------------------------------------------------------
             step_observations: list[str] = []
 
             for tool_call in llm_response.tool_calls:
-                tool_name = tool_call.name
-                arguments = tool_call.arguments
+                # Malformed tool-call safety checks
+                raw_name = getattr(tool_call, "name", None)
+                if not raw_name or not isinstance(raw_name, str):
+                    tool_name = "unknown"
+                else:
+                    tool_name = raw_name.strip()
 
+                raw_args = getattr(tool_call, "arguments", None)
+                if isinstance(raw_args, dict):
+                    arguments = raw_args
+                else:
+                    arguments = {}
+
+                # Execute tool safely via ToolRegistry
                 tool_result = self.registry.execute_tool(tool_name, arguments)
                 obs_content = tool_result.to_message_content()
 
+                try:
+                    args_json = json.dumps(arguments, default=str)
+                except Exception:
+                    args_json = str(arguments)
+
                 step_observations.append(
-                    f"Tool: '{tool_name}' | Arguments: {json.dumps(arguments)} | "
+                    f"Tool: '{tool_name}' | Arguments: {args_json} | "
                     f"Success: {tool_result.success} | Result: {obs_content}"
                 )
 
@@ -257,7 +273,7 @@ class StudyPlannerAgent:
             )
 
         # ----------------------------------------------------------
-        # STOP CONDITION 2: Maximum steps reached
+        # SAFETY TERMINATION: Maximum steps reached (prevents infinite loop)
         # ----------------------------------------------------------
         state.status = "max_steps_exceeded"
         state.final_response = (

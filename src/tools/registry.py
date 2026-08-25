@@ -117,25 +117,41 @@ class ToolRegistry:
         Safely look up, validate arguments for, and execute a tool by name.
 
         SECURITY: NEVER uses eval() or exec(). Only registered functions can execute.
+        Guards against invalid tool names, non-dict arguments, and execution errors.
         """
-        tool = self.get(name)
+        if not isinstance(name, str) or not name.strip():
+            return ToolResult(
+                tool_name=str(name) if name is not None else "unknown",
+                success=False,
+                error="Invalid tool call: tool name must be a non-empty string.",
+            )
+
+        clean_name = name.strip()
+        tool = self.get(clean_name)
         if not tool:
             return ToolResult(
-                tool_name=name,
+                tool_name=clean_name,
                 success=False,
-                error=f"Tool '{name}' is not registered in the ToolRegistry.",
+                error=f"Tool '{clean_name}' is not registered in the ToolRegistry.",
+            )
+
+        if not isinstance(arguments, dict):
+            return ToolResult(
+                tool_name=clean_name,
+                success=False,
+                error=f"Invalid arguments for tool '{clean_name}': expected a dictionary, got {type(arguments).__name__}.",
             )
 
         # Validate arguments against schema
         err = validate_arguments(tool.parameters, arguments)
         if err:
             return ToolResult(
-                tool_name=name,
+                tool_name=clean_name,
                 success=False,
                 error=err,
             )
 
-        # Execute registered Python function
+        # Execute registered Python function safely
         return tool.execute(**arguments)
 
 

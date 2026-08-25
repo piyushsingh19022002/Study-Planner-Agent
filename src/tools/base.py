@@ -109,9 +109,14 @@ class Tool:
         Execute the tool function with the provided keyword arguments.
 
         SECURITY: Does NOT use eval() or exec(). Calls self.func(**kwargs) directly.
+        All runtime exceptions are safely caught and converted into a failed ToolResult.
         """
         try:
             val = self.func(**kwargs)
             return ToolResult(tool_name=self.name, success=True, result=val)
         except Exception as exc:
-            return ToolResult(tool_name=self.name, success=False, error=str(exc))
+            return ToolResult(
+                tool_name=self.name,
+                success=False,
+                error=f"Tool '{self.name}' raised an exception during execution: {exc}",
+            )
