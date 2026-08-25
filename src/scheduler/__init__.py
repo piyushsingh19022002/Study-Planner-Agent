@@ -1,14 +1,36 @@
 # src/scheduler/__init__.py
 # Exposes the scheduler's public API at the package level.
-#
-# Usage:
-#   from src.scheduler import build_schedule, ScheduleResult, StudySession
-#   from src.scheduler.scheduler import build_schedule  # equivalent
 
-from src.scheduler.scheduler import (  # noqa: F401
-    StudySession,
+from src.scheduler.conflict import (
+    ConflictDetail,
+    ConflictResult,
+    ResolutionOption,
+    ResolutionResult,
+    TimeSlot,
+    calculate_overlap_minutes,
+    detect_conflicts,
+    generate_resolution_options,
+    parse_time,
+    resolve_schedule_conflict,
+)
+from src.scheduler.scheduler import (
     ScheduleResult,
+    StudySession,
     build_schedule,
 )
 
-__all__ = ["StudySession", "ScheduleResult", "build_schedule"]
+__all__ = [
+    "StudySession",
+    "ScheduleResult",
+    "build_schedule",
+    "TimeSlot",
+    "ConflictDetail",
+    "ConflictResult",
+    "ResolutionOption",
+    "ResolutionResult",
+    "calculate_overlap_minutes",
+    "detect_conflicts",
+    "generate_resolution_options",
+    "parse_time",
+    "resolve_schedule_conflict",
+]

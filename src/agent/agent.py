@@ -53,6 +53,7 @@ class StudyPlannerAgent:
         "You have access to the following tools via the Tool Registry:\n"
         "- 'add_task': Add a study task to the planner (name, due, estimated_hours, priority)\n"
         "- 'schedule_tasks': Generate an optimal study schedule from pending tasks in memory\n"
+        "- 'resolve_schedule_conflict': Detect and resolve time conflicts between proposed and existing study sessions\n"
         "- 'save_memory': Save a user preference or useful constraint to persistent memory\n"
         "- 'get_memory': Retrieve a specific stored memory by key\n"
         "- 'delete_memory': Delete a stored memory by key\n"

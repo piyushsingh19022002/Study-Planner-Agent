@@ -289,6 +289,50 @@ def create_default_registry(
         )
     )
 
+    # Register resolve_schedule_conflict tool (Commit 16)
+    from src.tools.conflict_tool import resolve_conflict_tool
+    registry.register(
+        Tool(
+            name="resolve_schedule_conflict",
+            description=(
+                "Detect schedule time conflicts for a proposed study session and compute an intelligent resolution. "
+                "Required arguments: task_name (str), start_time (str e.g. '18:30' or '6:30 PM'), end_time (str e.g. '19:30' or '7:30 PM'). "
+                "Optional arguments: priority ('HIGH', 'MEDIUM', 'LOW'), existing_slots (list of slot dicts), preferred_time_of_day (str)."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "task_name": {
+                        "type": "string",
+                        "description": "Name of proposed task e.g. 'DBMS revision'",
+                    },
+                    "start_time": {
+                        "type": "string",
+                        "description": "Proposed start time e.g. '18:30' or '6:30 PM'",
+                    },
+                    "end_time": {
+                        "type": "string",
+                        "description": "Proposed end time e.g. '19:30' or '7:30 PM'",
+                    },
+                    "priority": {
+                        "type": "string",
+                        "description": "Priority level ('HIGH', 'MEDIUM', 'LOW')",
+                    },
+                    "existing_slots": {
+                        "type": "array",
+                        "description": "List of currently scheduled session dicts",
+                    },
+                    "preferred_time_of_day": {
+                        "type": "string",
+                        "description": "User preference e.g. 'evening', 'morning'",
+                    },
+                },
+                "required": ["task_name", "start_time", "end_time"],
+            },
+            func=resolve_conflict_tool,
+        )
+    )
+
     # Register memory tools (Commit 12)
     if memory_store is not None:
         from src.tools.memory_tools import create_memory_tools  # local import to avoid circular
