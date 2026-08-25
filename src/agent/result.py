@@ -45,6 +45,7 @@ class AgentResult:
     retrieved_memories: dict[str, str] = field(default_factory=dict)
     execution_trace: ExecutionTrace | None = None
     conversation_id: str | None = None
+    pending_approval: Any | None = None
 
     def format_trace(self) -> str:
         """
@@ -75,6 +76,11 @@ class AgentResult:
             "steps_taken": self.steps_taken,
             "retrieved_memories": self.retrieved_memories,
         }
+        if self.pending_approval is not None:
+            if hasattr(self.pending_approval, "to_dict"):
+                d["pending_approval"] = self.pending_approval.to_dict()
+            else:
+                d["pending_approval"] = self.pending_approval
         if self.execution_trace is not None:
             d["execution_trace"] = self.execution_trace.to_dict()
         return d

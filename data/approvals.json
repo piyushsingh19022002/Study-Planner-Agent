@@ -1,0 +1,67 @@
+[
+  {
+    "approval_id": "7833f268-ce1e-47fe-b496-6f6b7eda597e",
+    "action_type": "reschedule_session",
+    "status": "pending",
+    "reason": "Rescheduling DSA session from 6 PM to 7 PM",
+    "proposed_action": "Move the DSA session from 6 PM to 7 PM",
+    "created_at": "2026-08-25T17:35:15.538461+00:00",
+    "expires_at": null,
+    "requested_by": "agent",
+    "metadata": {
+      "conversation_id": "2fc159f8-148e-4362-bdaa-5bdd04b40fbe",
+      "tool_name": "request_approval"
+    }
+  },
+  {
+    "approval_id": "dbef2b6d-997e-49a7-adc8-cac36cfffbe8",
+    "action_type": "reschedule_session",
+    "status": "pending",
+    "reason": "Moving a study session modifies your existing scheduled time slot.",
+    "proposed_action": {
+      "raw_request": "Move my DSA session to 8-9 PM.",
+      "details": "{\"name\":\"request_approval\",\"parameters\":{\"action_type\":\"reschedule_session\",\"reason\":\"User request to reschedule DSA session\",\"proposed_action\":{\"task_name\":\"DSA session\",\"start_time\":\"18:30\",\"end_time\":\"19:30\",\"preferred_time_of_day\":\"evening\",\"existing_slots\":[],\"priority\":\"HIGH\"},\"metadata\":{}}"
+    },
+    "created_at": "2026-08-25T17:36:19.228930+00:00",
+    "expires_at": null,
+    "requested_by": "agent",
+    "metadata": {
+      "conversation_id": "sess-123"
+    }
+  },
+  {
+    "approval_id": "d67b2227-cdde-41c8-a9bb-baaeb368fc8d",
+    "action_type": "reschedule_session",
+    "status": "pending",
+    "reason": "User request to move session time",
+    "proposed_action": {
+      "end_time": "19:30",
+      "name": "DSA session",
+      "new_time": "18:00",
+      "old_time": "17:30",
+      "start_time": "18:30",
+      "time_window": "6-10 PM"
+    },
+    "created_at": "2026-08-25T17:39:18.871892+00:00",
+    "expires_at": null,
+    "requested_by": "agent",
+    "metadata": {
+      "conversation_id": "f579399a-2082-460d-80e6-3903f4d2df04",
+      "tool_name": "request_approval"
+    }
+  },
+  {
+    "approval_id": "e288f643-553f-4948-b5e3-76dab97c9e4e",
+    "action_type": "reschedule_session",
+    "status": "pending",
+    "reason": "Move existing DSA session to a new time slot",
+    "proposed_action": "{\"name\": \"DSA Study\", \"start_time\": \"19:00\", \"end_time\": \"20:00\"}",
+    "created_at": "2026-08-25T17:57:13.704774+00:00",
+    "expires_at": null,
+    "requested_by": "agent",
+    "metadata": {
+      "conversation_id": "6f27600f-670b-46fc-9a33-7c0f86ecac96",
+      "tool_name": "request_approval"
+    }
+  }
+]

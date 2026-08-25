@@ -59,6 +59,15 @@ class TraceEventType:
     MESSAGE_STORED = "message_stored"
     TOOL_ARGUMENT_NORMALIZED = "tool_argument_normalized"
     SCHEDULE_VALIDATED = "schedule_validated"
+    APPROVAL_REQUIRED = "approval_required"
+    APPROVAL_CREATED = "approval_created"
+    APPROVAL_PENDING = "approval_pending"
+    APPROVAL_APPROVED = "approval_approved"
+    APPROVAL_REJECTED = "approval_rejected"
+    APPROVAL_EXPIRED = "approval_expired"
+    APPROVAL_EXECUTION_STARTED = "approval_execution_started"
+    APPROVAL_EXECUTION_COMPLETED = "approval_execution_completed"
+    APPROVAL_EXECUTION_FAILED = "approval_execution_failed"
     AGENT_COMPLETED = "agent_completed"
     AGENT_STOPPED = "agent_stopped"
     TERMINATED = "terminated"
@@ -141,6 +150,11 @@ class ExecutionTrace:
     start_time: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     end_time: str | None = None
 
+    @property
+    def trace_id(self) -> str:
+        """Alias for execution_id."""
+        return self.execution_id
+
     def add_event(self, event: TraceEvent) -> None:
         """Append a trace event to this execution trace."""
         self.events.append(event)
@@ -171,6 +185,7 @@ class ExecutionTrace:
         Ready for JSON payloads and frontend consumption.
         """
         return {
+            "trace_id": self.execution_id,
             "execution_id": self.execution_id,
             "conversation_id": self.conversation_id,
             "user_input": self.user_input,

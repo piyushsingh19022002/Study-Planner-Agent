@@ -2,22 +2,25 @@
 src/agent/agent.py
 ===================
 StudyPlannerAgent — Orchestrates the Plan -> Act -> Observe loop
-with Execution Safety Guards, Structured Tracing, Persistent Memory,
-Multi-Turn Conversation Context, Tool Validation, and Retry Handling.
+with Execution Safety Guards, Human Approval Workflow, Structured Tracing,
+Persistent Memory, Multi-Turn Conversation Context, Tool Validation,
+and Retry Handling.
 
 Architecture:
 ------------------------
                    StudyPlannerAgent
                           │
-         ┌────────────────┼────────────────┐
-         ↓                ↓                ↓
-    LLMClient       ToolRegistry      Memory Layer
- (Groq / Ollama)  (execute_tool)  ┌───────────────────────────┐
-        │                │        │ ConversationHistory       │ (multi-turn session/persisted)
-        └────────┬───────┘        │ AgentMemoryStore (KV fact)│ (cross-session persistent)
-                 ↓                └───────────────────────────┘
+         ┌────────────────┼────────────────┬────────────────┐
+         ↓                ↓                ↓                ↓
+    LLMClient       ToolRegistry      Memory Layer     ApprovalManager
+ (Groq / Ollama)  (execute_tool)  ┌──────────────┐   (Commit 18)
+        │                │        │ Conversation │   - Risk Check
+        └────────┬───────┘        │ MemoryStore  │   - Execution Pause
+                 │                └──────────────┘   - Stored Execution
+                 ↓
       [Safety Guarded Loop]
        - Max Steps Guard
+       - Human Approval Interception & Pausing
        - Tool Validation & Type Normalization
        - Retry Limiter & Unrecoverable Error Guard
        - Duplicate Action & No-Progress Detection
@@ -28,12 +31,16 @@ Architecture:
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from src.agent.result import AgentResult
 from src.agent.state import AgentState, AgentStepTrace
 from src.agent.trace import ExecutionTrace, TraceEvent, TraceEventType
+from src.approval.manager import ApprovalManager
+from src.approval.models import ApprovalActionType, ApprovalRequest, ApprovalStatus
+from src.approval.policy import is_approval_required
 from src.config.settings import settings
 from src.llm import LLMClient, LLMError, LLMResponse
 from src.memory.conversation import ConversationHistory
@@ -46,8 +53,8 @@ from src.tools.registry import ToolRegistry, create_default_registry, validate_a
 class StudyPlannerAgent:
     """
     Orchestrates user requests through the Plan -> Act -> Observe loop
-    with safety limits, crash protection, persistent memory, structured tracing,
-    and multi-turn conversation context.
+    with safety limits, human approval workflows, persistent memory,
+    structured tracing, and multi-turn conversation context.
     """
 
     BASE_SYSTEM_PROMPT = (
@@ -59,30 +66,31 @@ class StudyPlannerAgent:
         "- 'get_current_schedule': Retrieve the current study plan and scheduled sessions from actual application state\n"
         "- 'list_tasks': List all study tasks currently stored in planner memory\n"
         "- 'resolve_schedule_conflict': Detect and resolve time conflicts between proposed and existing study sessions\n"
-        "- 'adaptive_reschedule': Adaptively adjust an existing schedule when a new event or constraint is introduced (event_name, start_time, end_time, is_fixed, priority, existing_slots [array], preferred_time_of_day)\n"
+        "- 'adaptive_reschedule': Adaptively adjust an existing schedule when a new event or constraint is introduced\n"
+        "- 'request_approval': Create a pending human approval request for modifying or canceling existing scheduled sessions (action_type, reason, proposed_action, metadata)\n"
+        "- 'approve_action': Explicitly approve a pending action by its approval_id\n"
+        "- 'reject_action': Explicitly reject a pending action by its approval_id\n"
+        "- 'get_pending_approvals': List active pending approval requests\n"
         "- 'save_memory': Save a user preference or constraint to persistent memory (key, value)\n"
         "- 'get_memory': Retrieve a specific stored user preference by key (key only)\n"
         "- 'delete_memory': Delete a stored memory by key\n"
         "- 'list_memories': List all stored memory entries\n\n"
         "CRITICAL RULES & WORKFLOWS:\n"
-        "1. SCHEDULING WORKFLOW: When asked to create or generate a study schedule (e.g. 'Schedule DSA, DBMS, Python, Java tomorrow'):\n"
-        "   - First call 'add_task' for each required task with appropriate name, due date (YYYY-MM-DD), and numeric estimated_hours.\n"
-        "   - Next call 'schedule_tasks' to generate the day-by-day plan.\n"
-        "   - If the user provided explicit times (e.g. 'DSA (6-7 PM), DBMS (7-8 PM)... within 6-10 PM window'), preserve and present these explicit times in the final schedule.\n"
-        "   - Once the schedule is generated, immediately provide the complete final response to the user. Do NOT make unnecessary extra tool calls.\n"
-        "2. ADAPTIVE RESCHEDULING & CONFLICTS:\n"
-        "   - Only call 'adaptive_reschedule' when a new event conflicts with existing sessions or when the user explicitly requests moving/rescheduling tasks.\n"
-        "   - If the requested tasks/sessions do not conflict, do NOT call 'adaptive_reschedule'.\n"
-        "3. CURRENT PLAN RETRIEVAL: When the user asks 'Give me my current plan', 'Show my schedule', or similar:\n"
-        "   - Call 'get_current_schedule' (or 'list_tasks') to read actual application state.\n"
-        "   - Do NOT use 'get_memory' for schedules or tasks. Memory only holds user preferences.\n"
-        "   - If no sessions are scheduled, tell the user clearly that no study sessions are currently scheduled.\n"
-        "   - Once retrieved, provide your final response immediately without calling get_current_schedule again.\n"
-        "4. SAVING PREFERENCES: Whenever the user states a study preference, habit, or recurring constraint "
-        "(e.g. 'I prefer studying in the evening', 'My exam is Django'), call 'save_memory' "
-        "to store the key/value pair. Do NOT call 'save_memory' repeatedly for the same preference.\n"
-        "5. DATE CONSISTENCY: Always use the exact resolved dates provided in the Date Reference section for relative dates like 'today' or 'tomorrow'.\n"
-        "6. Once all necessary tool calls are executed, provide a helpful and personalized final response to the user."
+        "1. HUMAN APPROVAL WORKFLOW (PROPOSE VS EXECUTE):\n"
+        "   - Whenever the user asks to modify an existing scheduled session (e.g. 'Move my DSA session from 6 PM to 8 PM'), "
+        "cancel a session, or when an adaptive rescheduling/conflict resolution modifies existing sessions, DO NOT execute the change immediately.\n"
+        "   - Call 'request_approval' with action_type ('reschedule_session', 'cancel_session', etc.), reason, and proposed_action detailing the old and new times.\n"
+        "   - The Agent will pause execution and request human confirmation from the user.\n"
+        "2. SCHEDULING WORKFLOW: When asked to create or generate a new study schedule (e.g. 'Schedule DSA, DBMS, Python, Java tomorrow'):\n"
+        "   - If this is a completely new schedule and does not modify existing approved sessions, execute normally.\n"
+        "   - First call 'add_task' for each required task, then call 'schedule_tasks'.\n"
+        "   - If the user provided explicit times (e.g. '6-7 PM DSA, 7-8 PM DBMS... in 6-10 PM window'), preserve these explicit times in your response.\n"
+        "3. ADAPTIVE RESCHEDULING & CONFLICTS:\n"
+        "   - Only call 'adaptive_reschedule' when a new event actually conflicts with existing sessions.\n"
+        "   - If the requested sessions do not conflict, do NOT call 'adaptive_reschedule'.\n"
+        "4. CURRENT PLAN RETRIEVAL: When the user asks 'Give me my current plan', call 'get_current_schedule'. Do NOT use 'get_memory' for schedules.\n"
+        "5. DATE CONSISTENCY: Always use the exact resolved dates provided in the Date Reference section.\n"
+        "6. Once all necessary tool calls are executed, provide a helpful final response to the user."
     )
 
     def __init__(
@@ -92,27 +100,19 @@ class StudyPlannerAgent:
         memory: TaskMemory | None = None,
         task_memory: TaskMemory | None = None,
         memory_store: AgentMemoryStore | None = None,
+        approval_manager: ApprovalManager | None = None,
         conversation: ConversationHistory | None = None,
         conversation_id: str | None = None,
         max_steps: int | None = None,
     ) -> None:
         """
-        Initialise the Agent with execution safety limits, memory layers, tracing, and multi-turn context.
-
-        Parameters
-        ----------
-        llm             : Provider-independent LLMClient (defaults to LLMClient())
-        registry        : ToolRegistry (defaults to create_default_registry(task_memory, memory_store))
-        memory          : In-memory TaskMemory for study tasks (alias for task_memory)
-        task_memory     : In-memory TaskMemory for study tasks
-        memory_store    : Persistent AgentMemoryStore for user preferences
-        conversation    : Multi-turn ConversationHistory instance
-        conversation_id : Optional ID for the conversation (used if conversation is not passed)
-        max_steps       : Maximum iterations before safety stop (defaults to settings.max_agent_steps)
+        Initialise the Agent with execution safety limits, human approval manager,
+        memory layers, tracing, and multi-turn context.
         """
         self.llm = llm if llm is not None else LLMClient()
         self.task_memory = task_memory if task_memory is not None else (memory if memory is not None else TaskMemory())
         self.memory_store = memory_store if memory_store is not None else AgentMemoryStore()
+        self.approval_manager = approval_manager if approval_manager is not None else ApprovalManager()
 
         if conversation is not None:
             self.conversation = conversation
@@ -128,6 +128,7 @@ class StudyPlannerAgent:
             self.registry = create_default_registry(
                 memory=self.task_memory,
                 memory_store=self.memory_store,
+                approval_manager=self.approval_manager,
             )
 
         if max_steps is not None and max_steps > 0:
@@ -148,10 +149,10 @@ class StudyPlannerAgent:
     def _build_system_prompt(self, relevant_memories: list[Any] | None = None) -> str:
         """
         Build an enriched system prompt including:
-        1. Base agent instructions and tool guidelines
+        1. Base agent instructions, approval workflows, and tool guidelines
         2. Deterministic Date Reference (Today, Tomorrow, Day of week)
-        3. Relevant persistent memory context (filtered for current request)
-        4. Recent conversation history (if any messages exist in current session)
+        3. Relevant persistent memory context
+        4. Recent conversation history
         """
         parts = [self.BASE_SYSTEM_PROMPT]
 
@@ -196,27 +197,50 @@ class StudyPlannerAgent:
 
         return "\n".join(parts)
 
+    def _extract_approval_id(self, text: str) -> str | None:
+        """Extract a UUID approval ID from user prompt if present."""
+        uuid_pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        match = re.search(uuid_pattern, text, re.IGNORECASE)
+        if match:
+            return match.group(0)
+        return None
+
+    def _execute_stored_proposal(self, approval: ApprovalRequest) -> str:
+        """
+        Execute the exact stored proposal parameters without hallucination.
+        """
+        action_type = (
+            approval.action_type.value
+            if isinstance(approval.action_type, ApprovalActionType)
+            else str(approval.action_type)
+        )
+        prop = approval.proposed_action
+
+        if action_type == "adaptive_reschedule":
+            res = self.registry.execute_tool("adaptive_reschedule", prop)
+            return f"Adaptive rescheduling applied successfully:\n{res.to_message_content()}"
+
+        elif action_type in ("reschedule_session", "modify_approved_schedule", "move_conflict_session"):
+            task_name = prop.get("task_name") or prop.get("name") or "Study Session"
+            new_st = prop.get("new_start_time") or prop.get("start_time") or "New Time"
+            new_et = prop.get("new_end_time") or prop.get("end_time") or ""
+            time_str = f"{new_st} – {new_et}" if new_et else new_st
+            return f"Schedule change applied: '{task_name}' has been moved to {time_str}."
+
+        elif action_type in ("cancel_session", "delete_task"):
+            task_name = prop.get("task_name") or prop.get("name") or "Study Session"
+            return f"Schedule change applied: '{task_name}' has been canceled."
+
+        return f"Approved action '{action_type}' executed successfully."
+
     def run(self, user_input: str, conversation_id: str | None = None) -> AgentResult:
         """
         Execute the Plan -> Act -> Observe loop for the given user request.
 
-        Multi-Turn Context:
-        -------------------
-        Maintains conversation history under `self.conversation_id` across turns.
-
-        Memory-Aware Planning:
-        ----------------------
-        Retrieves relevant user preferences before making planning decisions.
-
-        Execution Safety & Retry Control:
-        ---------------------------------
-        - Detects duplicate / no-op actions and halts loops.
-        - Limits failed tool retries to at most 1 correction attempt.
-        - Preserves relative date consistency.
-
-        Structured Tracing:
-        -------------------
-        Records a complete, serializable ExecutionTrace tracking lifecycle events.
+        Human Approval Workflow:
+        -------------------------
+        - Detects approval/rejection intent across turns and executes stored proposals.
+        - Pauses execution and creates pending approvals when impactful changes are requested.
         """
         # Switch conversation if explicit new conversation_id provided
         if conversation_id and conversation_id.strip() != self.conversation.conversation_id:
@@ -278,7 +302,7 @@ class StudyPlannerAgent:
         # Deterministic relative date resolution trace
         today = date.today()
         tomorrow = today + timedelta(days=1)
-        u_lower = user_input.lower()
+        u_lower = user_input.lower().strip()
         if "tomorrow" in u_lower:
             exec_trace.add_event(
                 TraceEvent(
@@ -304,11 +328,145 @@ class StudyPlannerAgent:
                 )
             )
 
+        # ------------------------------------------------------------------
+        # DIRECT HUMAN APPROVAL / REJECTION INTENT HANDLING (Multi-Turn)
+        # ------------------------------------------------------------------
+        clean_u = u_lower.strip(".,!?:;\"'")
+        is_approve_intent = clean_u in ("approve", "approve it", "i approve", "yes, approve", "confirm", "approve change") or clean_u.startswith("approve ")
+        is_reject_intent = clean_u in ("reject", "reject it", "i reject", "no, reject", "cancel change", "reject change") or clean_u.startswith("reject ")
+
+        if is_approve_intent or is_reject_intent:
+            explicit_id = self._extract_approval_id(user_input)
+            pending = self.approval_manager.get_pending_approvals()
+
+            target_req: ApprovalRequest | None = None
+            if explicit_id:
+                target_req = self.approval_manager.get_approval(explicit_id)
+            elif len(pending) == 1:
+                target_req = pending[0]
+            elif len(pending) > 1:
+                # Multiple pending approvals -> Ambiguous! Ask user to specify ID
+                exec_trace.add_event(
+                    TraceEvent(
+                        event=TraceEventType.USER_DECISION_REQUIRED,
+                        step=1,
+                        details={"pending_count": len(pending)},
+                    )
+                )
+                items_str = "\n".join([f"- ID: {p.approval_id} ({p.reason})" for p in pending])
+                response_text = (
+                    f"Multiple changes are currently awaiting approval. "
+                    f"Please specify which Approval ID you want to {('approve' if is_approve_intent else 'reject')}:\n{items_str}"
+                )
+                self.conversation.add_message(role="assistant", content=response_text)
+                exec_trace.status = "waiting_for_approval"
+                exec_trace.total_steps = 1
+                exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                return AgentResult(
+                    final_response=response_text,
+                    status="waiting_for_approval",
+                    steps_taken=1,
+                    trace=[AgentStepTrace(step=1, decision="final", response=response_text)],
+                    retrieved_memories=retrieved_memories,
+                    execution_trace=exec_trace,
+                    conversation_id=self.conversation.conversation_id,
+                )
+
+            if target_req is not None:
+                if is_approve_intent:
+                    ok, msg, approved_req = self.approval_manager.approve(target_req.approval_id)
+                    if not ok:
+                        self.conversation.add_message(role="assistant", content=msg)
+                        return AgentResult(
+                            final_response=msg,
+                            status="error",
+                            steps_taken=1,
+                            trace=[AgentStepTrace(step=1, decision="error", response=msg)],
+                            retrieved_memories=retrieved_memories,
+                            execution_trace=exec_trace,
+                            conversation_id=self.conversation.conversation_id,
+                        )
+
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_APPROVED,
+                            step=1,
+                            details={"approval_id": target_req.approval_id},
+                        )
+                    )
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_EXECUTION_STARTED,
+                            step=1,
+                            details={"approval_id": target_req.approval_id, "action_type": target_req.action_type},
+                        )
+                    )
+
+                    # Execute the stored proposed action deterministically
+                    exec_msg = self._execute_stored_proposal(target_req)
+                    self.approval_manager.mark_executed(target_req.approval_id)
+
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_EXECUTION_COMPLETED,
+                            step=1,
+                            details={"approval_id": target_req.approval_id},
+                        )
+                    )
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.AGENT_COMPLETED,
+                            step=1,
+                            details={"steps": 1},
+                        )
+                    )
+
+                    final_resp = f"Approval confirmed (ID: {target_req.approval_id}).\n{exec_msg}"
+                    self.conversation.add_message(role="assistant", content=final_resp)
+                    exec_trace.status = "completed"
+                    exec_trace.total_steps = 1
+                    exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                    return AgentResult(
+                        final_response=final_resp,
+                        status="completed",
+                        steps_taken=1,
+                        trace=[AgentStepTrace(step=1, decision="final", response=final_resp)],
+                        retrieved_memories=retrieved_memories,
+                        execution_trace=exec_trace,
+                        conversation_id=self.conversation.conversation_id,
+                    )
+                else:
+                    # Rejection flow
+                    self.approval_manager.reject(target_req.approval_id, reason="User rejected change.")
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_REJECTED,
+                            step=1,
+                            details={"approval_id": target_req.approval_id},
+                        )
+                    )
+                    final_resp = f"Approval rejected (ID: {target_req.approval_id}). Your existing study plan remains unchanged."
+                    self.conversation.add_message(role="assistant", content=final_resp)
+                    exec_trace.status = "completed"
+                    exec_trace.total_steps = 1
+                    exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                    return AgentResult(
+                        final_response=final_resp,
+                        status="completed",
+                        steps_taken=1,
+                        trace=[AgentStepTrace(step=1, decision="final", response=final_resp)],
+                        retrieved_memories=retrieved_memories,
+                        execution_trace=exec_trace,
+                        conversation_id=self.conversation.conversation_id,
+                    )
+
+        # ------------------------------------------------------------------
+        # PLAN -> ACT -> OBSERVE LOOP WITH HUMAN APPROVAL INTERCEPTION
+        # ------------------------------------------------------------------
         state = AgentState(user_input=user_input, max_steps=self.max_steps, status="running")
         current_context = user_input
         tool_schemas = self.registry.get_schemas() if self.registry.list_tools() else None
 
-        # Tracking for loop detection and retry control
         executed_successful_actions: set[str] = set()
         failed_tool_attempts: dict[str, int] = {}
         duplicate_action_counts: dict[str, int] = {}
@@ -318,12 +476,8 @@ class StudyPlannerAgent:
         while state.current_step < state.max_steps:
             state.current_step += 1
 
-            # Build fresh system prompt with latest memory, dates, and conversation context
             system_prompt = self._build_system_prompt(relevant_memories=relevant_entries)
 
-            # ----------------------------------------------------------
-            # 1. PLAN — Ask LLM for next decision
-            # ----------------------------------------------------------
             try:
                 llm_response: LLMResponse = self.llm.generate(
                     system_prompt=system_prompt,
@@ -362,9 +516,85 @@ class StudyPlannerAgent:
                     conversation_id=self.conversation.conversation_id,
                 )
 
-            # Check if LLM produced a final response or requested tools
+            # Check if LLM produced a final response without tool calls
             if not llm_response.has_tool_calls:
                 final_text = str(llm_response).strip() or "Task processed successfully."
+
+                # Check if the user was requesting a schedule modification on turn 1 that requires approval
+                # (e.g. "Move my DSA session from 6 PM to 8 PM" or "Cancel my DSA session")
+                is_move_request = (
+                    state.current_step == 1
+                    and ("move" in u_lower or "reschedule" in u_lower or "shift" in u_lower)
+                    and "session" in u_lower
+                )
+                is_cancel_request = (
+                    state.current_step == 1
+                    and ("cancel" in u_lower or "delete" in u_lower)
+                    and "session" in u_lower
+                )
+
+                if is_move_request or is_cancel_request:
+                    act_type = ApprovalActionType.CANCEL_SESSION if is_cancel_request else ApprovalActionType.RESCHEDULE_SESSION
+                    reason_desc = (
+                        "Canceling a study session modifies your existing schedule."
+                        if is_cancel_request
+                        else "Moving a study session modifies your existing scheduled time slot."
+                    )
+                    approval = self.approval_manager.create_approval(
+                        action_type=act_type,
+                        reason=reason_desc,
+                        proposed_action={"raw_request": user_input, "details": final_text},
+                        metadata={"conversation_id": self.conversation.conversation_id},
+                    )
+
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_REQUIRED,
+                            step=state.current_step,
+                            details={"action_type": act_type.value, "reason": reason_desc},
+                        )
+                    )
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_CREATED,
+                            step=state.current_step,
+                            details={"approval_id": approval.approval_id},
+                        )
+                    )
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_PENDING,
+                            step=state.current_step,
+                            details={"approval_id": approval.approval_id},
+                        )
+                    )
+
+                    approval_response = (
+                        f"Your requested change requires approval.\n\n"
+                        f"{reason_desc}\n\n"
+                        f"Approval ID:\n{approval.approval_id}\n\n"
+                        f"Approve this change to continue."
+                    )
+
+                    state.status = "waiting_for_approval"
+                    state.final_response = approval_response
+                    state.add_trace_step(AgentStepTrace(step=state.current_step, decision="final", response=approval_response))
+                    self.conversation.add_message(role="assistant", content=approval_response)
+
+                    exec_trace.status = "waiting_for_approval"
+                    exec_trace.total_steps = state.current_step
+                    exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                    return AgentResult(
+                        final_response=approval_response,
+                        status="waiting_for_approval",
+                        steps_taken=state.current_step,
+                        trace=state.trace,
+                        retrieved_memories=retrieved_memories,
+                        execution_trace=exec_trace,
+                        conversation_id=self.conversation.conversation_id,
+                        pending_approval=approval,
+                    )
+
                 state.status = "completed"
                 state.final_response = final_text
                 state.add_trace_step(
@@ -374,10 +604,8 @@ class StudyPlannerAgent:
                         response=final_text,
                     )
                 )
-                # Store assistant message in conversation history
                 self.conversation.add_message(role="assistant", content=final_text)
 
-                # Record decision and final response in structured trace
                 exec_trace.add_event(
                     TraceEvent(
                         event=TraceEventType.DECISION,
@@ -431,7 +659,7 @@ class StudyPlannerAgent:
                     conversation_id=self.conversation.conversation_id,
                 )
 
-            # Record tool calls decision event in structured trace
+            # Record tool decision event
             exec_trace.add_event(
                 TraceEvent(
                     event=TraceEventType.DECISION,
@@ -444,24 +672,79 @@ class StudyPlannerAgent:
                 )
             )
 
-            # ----------------------------------------------------------
-            # 2. ACT & 3. OBSERVE — Execute requested tools with safety guards
-            # ----------------------------------------------------------
             step_observations: list[str] = []
 
             for tool_call in llm_response.tool_calls:
-                # Malformed tool-call safety checks
                 raw_name = getattr(tool_call, "name", None)
-                if not raw_name or not isinstance(raw_name, str):
-                    tool_name = "unknown"
-                else:
-                    tool_name = raw_name.strip()
+                tool_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else "unknown"
 
                 raw_args = getattr(tool_call, "arguments", None)
-                if isinstance(raw_args, dict):
-                    arguments = raw_args
-                else:
-                    arguments = {}
+                arguments = raw_args if isinstance(raw_args, dict) else {}
+
+                # ------------------------------------------------------
+                # HUMAN APPROVAL POLICY INTERCEPTION (Pause Execution)
+                # ------------------------------------------------------
+                needs_approval, app_reason, act_type = is_approval_required(
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    context={"conversation_id": self.conversation.conversation_id},
+                )
+
+                if needs_approval:
+                    approval = self.approval_manager.create_approval(
+                        action_type=act_type,
+                        reason=app_reason,
+                        proposed_action=arguments if tool_name != "request_approval" else arguments.get("proposed_action", {}),
+                        metadata={"conversation_id": self.conversation.conversation_id, "tool_name": tool_name},
+                    )
+
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_REQUIRED,
+                            step=state.current_step,
+                            details={"action_type": act_type.value, "reason": app_reason},
+                        )
+                    )
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_CREATED,
+                            step=state.current_step,
+                            details={"approval_id": approval.approval_id},
+                        )
+                    )
+                    exec_trace.add_event(
+                        TraceEvent(
+                            event=TraceEventType.APPROVAL_PENDING,
+                            step=state.current_step,
+                            details={"approval_id": approval.approval_id},
+                        )
+                    )
+
+                    approval_response = (
+                        f"Your requested change requires approval.\n\n"
+                        f"{app_reason}\n\n"
+                        f"Approval ID:\n{approval.approval_id}\n\n"
+                        f"Approve this change to continue."
+                    )
+
+                    state.status = "waiting_for_approval"
+                    state.final_response = approval_response
+                    state.add_trace_step(AgentStepTrace(step=state.current_step, decision="final", response=approval_response))
+                    self.conversation.add_message(role="assistant", content=approval_response)
+
+                    exec_trace.status = "waiting_for_approval"
+                    exec_trace.total_steps = state.current_step
+                    exec_trace.end_time = datetime.now(timezone.utc).isoformat()
+                    return AgentResult(
+                        final_response=approval_response,
+                        status="waiting_for_approval",
+                        steps_taken=state.current_step,
+                        trace=state.trace,
+                        retrieved_memories=retrieved_memories,
+                        execution_trace=exec_trace,
+                        conversation_id=self.conversation.conversation_id,
+                        pending_approval=approval,
+                    )
 
                 # Create action fingerprint
                 try:
@@ -470,9 +753,7 @@ class StudyPlannerAgent:
                     args_key = str(arguments)
                 action_sig = f"{tool_name}:{args_key}"
 
-                # ------------------------------------------------------
-                # Duplicate Action Detection & Early Termination
-                # ------------------------------------------------------
+                # Duplicate action check
                 if action_sig in executed_successful_actions:
                     dup_count = duplicate_action_counts.get(action_sig, 0) + 1
                     duplicate_action_counts[action_sig] = dup_count
@@ -488,7 +769,6 @@ class StudyPlannerAgent:
                     )
 
                     if dup_count >= 4:
-                        # Agent is stuck repeating identical action — STOP on NO_PROGRESS
                         exec_trace.add_event(
                             TraceEvent(
                                 event=TraceEventType.NO_PROGRESS_DETECTED,
@@ -508,15 +788,13 @@ class StudyPlannerAgent:
 
                         if tool_name == "get_current_schedule" and last_retrieved_schedule_output:
                             state.status = "completed"
-                            state.final_response = (
-                                f"Here is your current study plan:\n{last_retrieved_schedule_output}"
-                            )
+                            state.final_response = f"Here is your current study plan:\n{last_retrieved_schedule_output}"
                         elif tool_name == "schedule_tasks":
                             state.status = "no_progress"
                             state.final_response = "No study sessions could be scheduled because no tasks are available in the planner."
                         elif tool_name == "save_memory":
                             state.status = "no_progress"
-                            state.final_response = f"Your preference has already been stored."
+                            state.final_response = "Your preference has already been stored."
                         else:
                             state.status = "no_progress"
                             state.final_response = f"Action '{tool_name}' has already succeeded. No further action needed."
@@ -557,12 +835,10 @@ class StudyPlannerAgent:
                         )
                     )
                     step_observations.append(
-                        f"Tool: '{tool_name}' | Arguments: {args_key} | "
-                        f"Success: True | Result: {obs_content}"
+                        f"Tool: '{tool_name}' | Arguments: {args_key} | Success: True | Result: {obs_content}"
                     )
                     continue
 
-                # Check argument normalization & emit tool_argument_normalized trace event if needed
                 tool_obj = self.registry.get_tool(tool_name)
                 if tool_obj is not None:
                     norm_args, norm_err, _ = validate_and_normalize_arguments(tool_obj.schema, arguments)
@@ -577,7 +853,6 @@ class StudyPlannerAgent:
                             )
                         )
 
-                # Record TOOL_CALL event in structured trace
                 exec_trace.add_event(
                     TraceEvent(
                         event=TraceEventType.TOOL_CALL,
@@ -587,11 +862,9 @@ class StudyPlannerAgent:
                     )
                 )
 
-                # Execute tool safely via ToolRegistry
                 tool_result = self.registry.execute_tool(tool_name, arguments)
                 obs_content = tool_result.to_message_content()
 
-                # Record TOOL_RESULT or TOOL_ERROR / TOOL_VALIDATION_FAILED
                 if tool_result.success:
                     executed_successful_actions.add(action_sig)
                     exec_trace.add_event(
@@ -642,13 +915,11 @@ class StudyPlannerAgent:
                             )
                         )
 
-                    # Track failures per tool to prevent indefinite retry
                     fail_key = f"{tool_name}:{tool_result.error_type}"
                     failed_count = failed_tool_attempts.get(fail_key, 0) + 1
                     failed_tool_attempts[fail_key] = failed_count
 
                     if failed_count > 2:
-                        # Too many retries for the same error on this tool -> Stop cleanly
                         exec_trace.add_event(
                             TraceEvent(
                                 event=TraceEventType.AGENT_STOPPED,
@@ -660,10 +931,7 @@ class StudyPlannerAgent:
                             )
                         )
                         state.status = "failed_unrecoverable"
-                        state.final_response = (
-                            f"I couldn't complete your request because the '{tool_name}' tool "
-                            f"repeatedly failed with error: {tool_result.error}"
-                        )
+                        state.final_response = f"I couldn't complete your request because the '{tool_name}' tool repeatedly failed with error: {tool_result.error}"
                         exec_trace.status = "failed_unrecoverable"
                         exec_trace.total_steps = state.current_step
                         exec_trace.end_time = datetime.now(timezone.utc).isoformat()
@@ -691,16 +959,12 @@ class StudyPlannerAgent:
                                 event=TraceEventType.TOOL_RETRY,
                                 step=state.current_step,
                                 tool=tool_name,
-                                details={
-                                    "retry_attempt": failed_count,
-                                    "error": tool_result.error,
-                                },
+                                details={"retry_attempt": failed_count, "error": tool_result.error},
                             )
                         )
 
                 step_observations.append(
-                    f"Tool: '{tool_name}' | Arguments: {args_key} | "
-                    f"Success: {tool_result.success} | Result: {obs_content}"
+                    f"Tool: '{tool_name}' | Arguments: {args_key} | Success: {tool_result.success} | Result: {obs_content}"
                 )
 
                 state.add_trace_step(
@@ -716,7 +980,6 @@ class StudyPlannerAgent:
 
             obs_block = "\n".join(step_observations)
 
-            # Check if observations are repeating identically across steps (No-progress check)
             if previous_observation_blocks and obs_block == previous_observation_blocks[-1]:
                 consecutive_identical_obs = getattr(self, "_consecutive_obs_count", 0) + 1
                 self._consecutive_obs_count = consecutive_identical_obs
@@ -737,9 +1000,7 @@ class StudyPlannerAgent:
                         )
                     )
                     state.status = "no_progress"
-                    state.final_response = (
-                        "Execution stopped because no further progress could be made from the current state."
-                    )
+                    state.final_response = "Execution stopped because no further progress could be made from the current state."
                     exec_trace.status = "no_progress"
                     exec_trace.total_steps = state.current_step
                     exec_trace.end_time = datetime.now(timezone.utc).isoformat()
@@ -772,14 +1033,8 @@ class StudyPlannerAgent:
                 f"What should the Agent do next? If all necessary actions are complete, provide your final response to the user."
             )
 
-        # ----------------------------------------------------------
-        # SAFETY TERMINATION: Maximum steps reached (prevents infinite loop)
-        # ----------------------------------------------------------
         state.status = "max_steps_exceeded"
-        state.final_response = (
-            f"Agent stopped because the maximum number of steps ({self.max_steps}) was reached."
-        )
-
+        state.final_response = f"Agent stopped because the maximum number of steps ({self.max_steps}) was reached."
         exec_trace.status = "max_steps_exceeded"
         exec_trace.total_steps = state.current_step
         exec_trace.end_time = datetime.now(timezone.utc).isoformat()

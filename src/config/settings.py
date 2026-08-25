@@ -219,6 +219,54 @@ class Settings:
         except ValueError:
             return 5
 
+    # ── REST API Configuration (Commit 19) ───────────────────────────────────
+
+    @property
+    def api_host(self) -> str:
+        """
+        Host IP / hostname for the FastAPI server to bind to.
+        Defaults to "0.0.0.0".
+        """
+        return os.environ.get("API_HOST", "0.0.0.0").strip()
+
+    @property
+    def api_port(self) -> int:
+        """
+        Port number for the FastAPI server.
+        Defaults to 8000.
+        """
+        raw = os.environ.get("API_PORT", "8000").strip()
+        try:
+            val = int(raw)
+            return val if 1 <= val <= 65535 else 8000
+        except ValueError:
+            return 8000
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """
+        List of allowed origins for CORS.
+        Configured via comma-separated CORS_ORIGINS environment variable.
+        Defaults to local development origins.
+        """
+        raw = os.environ.get("CORS_ORIGINS", "").strip()
+        if raw:
+            return [origin.strip() for origin in raw.split(",") if origin.strip()]
+        return [
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:5173",
+        ]
+
+    @property
+    def approvals_file_path(self) -> str:
+        """
+        File path for persistent approval storage.
+        Defaults to data/approvals.json.
+        """
+        return os.environ.get("APPROVALS_FILE_PATH", "data/approvals.json").strip()
+
     # ── Verification helper ───────────────────────────────────────────────────
 
     def status(self) -> dict[str, str]:
@@ -228,18 +276,6 @@ class Settings:
         IMPORTANT: actual secret values (API keys) are NEVER included.
         Callers can print this dict to verify configuration without
         risking accidental exposure of secrets.
-
-        Example output:
-            {
-                "LLM_PROVIDER":           "auto",
-                "GROQ_API_KEY":           "configured",
-                "GROQ_MODEL":             "llama-3.3-70b-versatile",
-                "OLLAMA_BASE_URL":        "http://localhost:11434",
-                "OLLAMA_MODEL":           "llama3.2",
-                "MAX_AGENT_STEPS":        "10",
-                "DEFAULT_DAILY_HOURS":    "4.0",
-                "URGENCY_THRESHOLD_HOURS":"48.0",
-            }
         """
         return {
             "LLM_PROVIDER":              self.llm_provider,
@@ -254,6 +290,9 @@ class Settings:
             "MEMORY_MAX_ENTRIES":        str(self.memory_max_entries),
             "MEMORY_MAX_RELEVANT":       str(self.memory_max_relevant),
             "CONVERSATION_MAX_MESSAGES": str(self.conversation_max_messages),
+            "API_HOST":                  self.api_host,
+            "API_PORT":                  str(self.api_port),
+            "CORS_ORIGINS":              ", ".join(self.cors_origins),
         }
 
 

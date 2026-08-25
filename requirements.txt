@@ -17,3 +17,8 @@ groq
 
 # Ollama: local LLM runtime (Llama 3.2, Phi-3, Mistral, …)
 ollama
+
+# ── Commit 19 — REST API ──────────────────────────────────────────────────────
+# FastAPI web framework and ASGI server for exposing agent REST endpoints
+fastapi>=0.110.0
+uvicorn[standard]>=0.28.0

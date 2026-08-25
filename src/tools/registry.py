@@ -348,9 +348,16 @@ class ToolRegistry:
 def create_default_registry(
     memory: TaskMemory | None = None,
     memory_store: AgentMemoryStore | None = None,
+    approval_manager: Any | None = None,
 ) -> ToolRegistry:
     """
-    Factory creating a ToolRegistry pre-populated with application tools.
+    Factory function creating a ToolRegistry pre-registered with default tools.
+
+    Parameters
+    ----------
+    memory           : TaskMemory instance (defaults to a fresh TaskMemory)
+    memory_store     : AgentMemoryStore instance (for persistent key-value preferences)
+    approval_manager : ApprovalManager instance (for human approval workflow)
 
     Tools registered:
         - add_task                 : Add a study task to TaskMemory
@@ -363,6 +370,10 @@ def create_default_registry(
         - get_memory               : Retrieve a stored memory entry
         - delete_memory            : Remove a stored memory entry
         - list_memories            : List all stored memory entries
+        - request_approval         : Create a pending approval request
+        - approve_action           : Approve a pending action
+        - reject_action            : Reject a pending action
+        - get_pending_approvals    : List pending approval requests
     """
     registry = ToolRegistry()
     task_mem = memory if memory is not None else TaskMemory()
@@ -675,5 +686,11 @@ def create_default_registry(
         from src.tools.memory_tools import create_memory_tools  # local import to avoid circular
         for mem_tool in create_memory_tools(memory_store):
             registry.register(mem_tool)
+
+    # Register human approval tools (Commit 18)
+    if approval_manager is not None:
+        from src.tools.approval_tools import create_approval_tools
+        for app_tool in create_approval_tools(approval_manager):
+            registry.register(app_tool)
 
     return registry
