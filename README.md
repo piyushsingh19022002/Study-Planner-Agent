@@ -69,13 +69,31 @@ pip install -r requirements.txt
 
 # 4. Set up environment variables
 cp .env.example .env
-# Edit .env and add your API key
-
 # 5. Run the agent
 python main.py
 ```
 
-> **Note:** Steps 3–5 will become fully functional in later commits.
+---
+
+## Interactive Demonstration Notebook
+
+An interactive, self-contained demonstration notebook is available at [`notebook/agent_demo.ipynb`](notebook/agent_demo.ipynb) (or [`notebooks/agent_demo.ipynb`](notebooks/agent_demo.ipynb)).
+
+### How to Run the Notebook:
+
+1. **Activate the virtual environment**:
+   ```bash
+   source .venv/bin/activate
+   ```
+2. **Install Jupyter (if not already installed)**:
+   ```bash
+   pip install jupyter
+   ```
+3. **Launch the demonstration notebook**:
+   ```bash
+   jupyter notebook notebook/agent_demo.ipynb
+   ```
+4. Execute cells sequentially to observe autonomous multi-step planning, memory retrieval without prompt injection, deterministic scheduling, conflict resolution, human approval lifecycle, and auditable execution tracing.
 
 ---
 
@@ -83,6 +101,7 @@ python main.py
 
 | File | Purpose |
 |------|---------|
+| `notebook/agent_demo.ipynb` | Interactive End-to-End Agent Demonstration |
 | `docs/requirements.md` | Full requirements & architecture specification |
 | `README.md` | This file — project overview and status |
 | `.env.example` | Template for required environment variables |

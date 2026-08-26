@@ -1,0 +1,16 @@
+[
+  {
+    "approval_id": "e2da6817-cae8-47c3-94c6-169d720cbe83",
+    "action_type": "reschedule_session",
+    "status": "approved",
+    "reason": "User requested to move DSA study session from 6 PM to 8 PM.",
+    "proposed_action": {
+      "task_name": "DSA",
+      "new_time": "20:00 - 21:00"
+    },
+    "created_at": "2026-08-26T06:39:42.749573+00:00",
+    "expires_at": null,
+    "requested_by": "agent",
+    "metadata": {}
+  }
+]
