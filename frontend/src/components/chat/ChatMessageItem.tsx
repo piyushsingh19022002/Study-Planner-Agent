@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Bot, User, Activity, AlertCircle, RefreshCw } from 'lucide-react';
 import type { ChatMessage } from '../../types';
 import { MarkdownContent } from './MarkdownContent';
@@ -143,25 +144,39 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
           )}
         </div>
 
-        {/* Execution Metadata / Trace Indicator */}
+        {/* Execution Metadata / Clickable Trace Link */}
         {!isUser && message.traceId && (
-          <div
+          <Link
+            to={`/traces/${message.traceId}`}
+            title="Inspect execution trace for this reasoning turn"
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: '0.35rem',
               marginTop: '0.35rem',
-              padding: '0 0.25rem',
+              padding: '0.1rem 0.35rem',
+              borderRadius: 'var(--radius-sm)',
               fontSize: '0.725rem',
-              color: 'var(--text-muted)',
+              color: 'var(--color-primary-400)',
               fontFamily: 'var(--font-mono)',
+              textDecoration: 'none',
+              transition: 'all var(--transition-fast)',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'var(--bg-card)';
+              e.currentTarget.style.textDecoration = 'underline';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.textDecoration = 'none';
             }}
           >
-            <Activity size={12} style={{ color: 'var(--color-primary-400)' }} />
-            <span>Trace: {message.traceId.slice(0, 8)}</span>
-          </div>
+            <Activity size={12} />
+            <span>Trace: {message.traceId.slice(0, 8)}... (inspect)</span>
+          </Link>
         )}
       </div>
     </div>
   );
 };
+

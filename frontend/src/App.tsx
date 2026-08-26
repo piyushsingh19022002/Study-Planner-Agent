@@ -25,6 +25,7 @@ export const App: React.FC = () => {
             <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="memory" element={<MemoryPage />} />
             <Route path="traces" element={<TracesPage />} />
+            <Route path="traces/:traceId" element={<TracesPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>
