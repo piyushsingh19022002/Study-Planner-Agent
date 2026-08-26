@@ -1,167 +1,173 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { SessionDetail, TaskDetail, ApprovalDetail } from '../types';
+import { scheduleService, taskService, approvalService } from '../services';
 import {
-  Calendar,
-  CheckSquare,
-  ShieldAlert,
-  Bot,
-  Clock,
-  Sparkles,
-  ArrowRight,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { Card } from '../components/common/Card';
-import { Badge } from '../components/common/Badge';
-import { EmptyState } from '../components/common/EmptyState';
+  DashboardHeader,
+  SummaryCardsGrid,
+  TodayScheduleSection,
+  UpcomingTasksSection,
+  QuickActionsCard,
+  PendingApprovalsAlert,
+  AgentCtaBanner,
+} from '../components/dashboard';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Button } from '../components/common/Button';
 
 export const DashboardPage: React.FC = () => {
+  const [sessions, setSessions] = useState<SessionDetail[]>([]);
+  const [tasks, setTasks] = useState<TaskDetail[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalDetail[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadDashboardData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+
+    // Get today's date in YYYY-MM-DD
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    const todayIso = `${year}-${month}-${day}`;
+
+    try {
+      const [schedRes, taskRes, appRes] = await Promise.allSettled([
+        scheduleService.getSchedule(todayIso),
+        taskService.listTasks(),
+        approvalService.listApprovals(),
+      ]);
+
+      // 1. Process Schedule
+      if (schedRes.status === 'fulfilled' && schedRes.value.success) {
+        setSessions(schedRes.value.sessions || []);
+      } else {
+        console.warn('Could not load schedule:', schedRes);
+      }
+
+      // 2. Process Tasks
+      if (taskRes.status === 'fulfilled' && taskRes.value.success) {
+        setTasks(taskRes.value.tasks || []);
+      } else {
+        console.warn('Could not load tasks:', taskRes);
+      }
+
+      // 3. Process Approvals
+      if (appRes.status === 'fulfilled' && appRes.value.success) {
+        setApprovals(appRes.value.approvals || []);
+      } else {
+        console.warn('Could not load approvals:', appRes);
+      }
+
+      // Check if all failed
+      if (
+        schedRes.status === 'rejected' &&
+        taskRes.status === 'rejected' &&
+        appRes.status === 'rejected'
+      ) {
+        setError('Unable to reach the Study Planner backend. Please ensure the server is running on http://localhost:8000.');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load study dashboard data.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData]);
+
+  // Derived metrics
+  const totalStudyHours = sessions.reduce((sum, s) => sum + (s.hours || 0), 0);
+  const pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-      {/* Hero Welcome Banner */}
-      <div
-        style={{
-          borderRadius: 'var(--radius-lg)',
-          background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(139, 92, 246, 0.08) 100%)',
-          border: '1px solid rgba(99, 102, 241, 0.25)',
-          padding: 'var(--space-6)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 'var(--space-4)',
-        }}
-      >
-        <div style={{ maxWidth: '600px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
-            <Sparkles size={18} style={{ color: 'var(--color-primary-400)' }} />
-            <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary-400)' }}>
-              Study Planner Agent Active
-            </span>
-          </div>
-          <h2 style={{ fontSize: '1.45rem', marginBottom: '0.4rem' }}>
-            Welcome to your AI Study Control Center
-          </h2>
-          <p style={{ fontSize: '0.925rem', color: 'var(--text-secondary)' }}>
-            Your autonomous agent builds deterministic schedules, resolves bottlenecks, and asks for approval before making impactful changes.
-          </p>
-        </div>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 'var(--space-6)',
+        animation: 'fadeIn var(--transition-normal) forwards',
+      }}
+    >
+      {/* 1. Dashboard Header */}
+      <DashboardHeader
+        onRefresh={loadDashboardData}
+        isLoading={isLoading}
+      />
 
-        <Link to="/chat">
-          <Button variant="primary" icon={<Bot size={16} />}>
-            Open AI Chat
+      {/* 2. Global Error Banner if Backend is Unreachable */}
+      {error && (
+        <div
+          style={{
+            borderRadius: 'var(--radius-lg)',
+            backgroundColor: 'var(--color-danger-bg)',
+            border: '1px solid var(--color-danger-border)',
+            padding: 'var(--space-4) var(--space-6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            color: 'var(--color-danger)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}>
+            <AlertCircle size={18} />
+            <span>{error}</span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<RefreshCw size={14} />}
+            onClick={loadDashboardData}
+            style={{ color: 'var(--color-danger)' }}
+          >
+            Retry
           </Button>
-        </Link>
-      </div>
+        </div>
+      )}
 
-      {/* Metric Cards Row */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: 'var(--space-4)',
-        }}
-      >
-        <Card
-          icon={<Clock size={20} />}
-          title="Daily Study Target"
-          subtitle="Configured capacity"
-        >
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <span style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              6.0
-            </span>
-            <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>hours / day</span>
-          </div>
-        </Card>
+      {/* 3. Pending Approvals Alert Banner */}
+      <PendingApprovalsAlert count={pendingApprovalsCount} />
 
-        <Card
-          icon={<Calendar size={20} />}
-          title="Scheduled Sessions"
-          subtitle="For today"
-        >
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <span style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              0
-            </span>
-            <Badge variant="neutral">Not yet generated</Badge>
-          </div>
-        </Card>
+      {/* 4. Top Metric Summary Cards */}
+      <SummaryCardsGrid
+        studyHours={totalStudyHours}
+        sessionsCount={sessions.length}
+        tasksCount={tasks.length}
+        approvalsCount={pendingApprovalsCount}
+        isLoading={isLoading}
+      />
 
-        <Card
-          icon={<CheckSquare size={20} />}
-          title="Active Tasks"
-          subtitle="In memory"
-        >
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <span style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              0
-            </span>
-            <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>pending</span>
-          </div>
-        </Card>
-
-        <Card
-          icon={<ShieldAlert size={20} />}
-          title="Pending Approvals"
-          subtitle="Human confirmation"
-        >
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <span style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--color-success)' }}>
-              0
-            </span>
-            <Badge variant="success">All clear</Badge>
-          </div>
-        </Card>
-      </div>
-
-      {/* Main Grid: Today's Schedule & Quick Action Sections */}
+      {/* 5. Main Grid: Today's Plan (Left) + Tasks & Quick Actions (Right) */}
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
           gap: 'var(--space-6)',
+          alignItems: 'start',
         }}
       >
-        <Card
-          title="Today's Study Plan"
-          subtitle="Real-time schedule calculated by the agent"
-          action={
-            <Link to="/schedule">
-              <Button variant="ghost" size="sm" icon={<ArrowRight size={14} />}>
-                View Full Schedule
-              </Button>
-            </Link>
-          }
-        >
-          <EmptyState
-            icon={Calendar}
-            title="No study sessions scheduled yet"
-            description="Ask the AI Study Assistant to schedule your topics or add study tasks to generate today's timetable."
-            actionText="Plan Study with AI"
-            actionDisabled
-          />
-        </Card>
+        {/* Left Column: Today's Schedule Timeline */}
+        <TodayScheduleSection
+          sessions={sessions}
+          isLoading={isLoading}
+        />
 
-        <Card
-          title="Recent Task Priorities"
-          subtitle="Tasks tracked in planner memory"
-          action={
-            <Link to="/tasks">
-              <Button variant="ghost" size="sm" icon={<ArrowRight size={14} />}>
-                Manage Tasks
-              </Button>
-            </Link>
-          }
-        >
-          <EmptyState
-            icon={CheckSquare}
-            title="No active tasks in planner memory"
-            description="Add assignments, exams, or revision topics to let the agent optimize your workload."
-            actionText="Create Task Placeholder"
-            actionDisabled
+        {/* Right Column: Upcoming Tasks & Quick Navigation */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
+          <UpcomingTasksSection
+            tasks={tasks}
+            isLoading={isLoading}
           />
-        </Card>
+
+          <QuickActionsCard />
+        </div>
       </div>
+
+      {/* 6. AI Agent Callout Banner */}
+      <AgentCtaBanner />
     </div>
   );
 };
