@@ -1,69 +1,122 @@
-import React from 'react';
-import { Calendar as CalendarIcon, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { SessionDetail } from '../types';
+import { scheduleService } from '../services';
+import {
+  ScheduleDateNav,
+  ScheduleTimelineView,
+} from '../components/schedule';
 import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
-import { EmptyState } from '../components/common/EmptyState';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 
 export const SchedulePage: React.FC = () => {
-  const today = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  const getTodayIso = () => {
+    const today = new Date();
+    const y = today.getFullYear();
+    const m = String(today.getMonth() + 1).padStart(2, '0');
+    const d = String(today.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
+  const [sessions, setSessions] = useState<SessionDetail[]>([]);
+  const [isFeasible, setIsFeasible] = useState<boolean>(true);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadSchedule = useCallback(async (dateStr: string) => {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const res = await scheduleService.getSchedule(dateStr);
+      if (res && res.success) {
+        setSessions(res.sessions || []);
+        setIsFeasible(res.feasible ?? true);
+        setWarnings(res.warnings || []);
+      } else {
+        setError('Unable to load schedule from backend.');
+      }
+    } catch (err: any) {
+      console.error('Error loading schedule:', err);
+      setError(err?.message || 'Failed to fetch schedule from backend.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSchedule(selectedDate);
+  }, [selectedDate, loadSchedule]);
+
+  const handleDateChange = (newDateStr: string) => {
+    setSelectedDate(newDateStr);
+  };
+
+  const totalHours = sessions.reduce((sum, s) => sum + (s.hours || 0), 0);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-      {/* Date Navigation & Controls Header */}
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 'var(--space-6)',
+        maxWidth: '1000px',
+        margin: '0 auto',
+        width: '100%',
+        animation: 'fadeIn var(--transition-normal) forwards',
+      }}
+    >
+      {/* 1. Date Navigation & Feasibility Header */}
       <Card>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-4)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <div
-              style={{
-                width: '38px',
-                height: '38px',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-primary-50)',
-                color: 'var(--color-primary-600)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <CalendarIcon size={20} />
-            </div>
-            <div>
-              <h3 style={{ margin: 0 }}>{today}</h3>
-              <p style={{ margin: 0, fontSize: '0.825rem', color: 'var(--text-muted)' }}>
-                Target: 6.0 study hours capacity
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Button variant="secondary" size="sm" icon={<ChevronLeft size={16} />} disabled>
-              Previous Day
-            </Button>
-            <Button variant="secondary" size="sm" disabled>
-              Today
-            </Button>
-            <Button variant="secondary" size="sm" icon={<ChevronRight size={16} />} disabled>
-              Next Day
-            </Button>
-          </div>
-        </div>
-      </Card>
-
-      {/* Schedule Content Area */}
-      <Card title="Deterministic Study Sessions" subtitle="Allocated study blocks matching strict capacity and priority rules">
-        <EmptyState
-          icon={Clock}
-          title="No study sessions scheduled for this date"
-          description="The deterministic scheduler computes study blocks based on active tasks in memory. Ask the AI agent in Chat to generate your timetable."
-          actionText="Open AI Chat"
-          actionDisabled
+        <ScheduleDateNav
+          currentDateStr={selectedDate}
+          onDateChange={handleDateChange}
+          isFeasible={isFeasible}
+          totalHours={totalHours}
+          isLoading={isLoading}
         />
       </Card>
+
+      {/* 2. Error Alert View */}
+      {error && !isLoading && (
+        <div
+          style={{
+            padding: 'var(--space-4) var(--space-5)',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-danger-bg)',
+            border: '1px solid var(--color-danger-border)',
+            color: 'var(--color-danger)',
+            fontSize: '0.9rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <AlertCircle size={18} />
+            <span>{error}</span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<RefreshCw size={14} />}
+            onClick={() => loadSchedule(selectedDate)}
+            style={{ color: 'var(--color-danger)' }}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* 3. Schedule Timeline & Warnings */}
+      <ScheduleTimelineView
+        sessions={sessions}
+        warnings={warnings}
+        isLoading={isLoading}
+      />
     </div>
   );
 };
