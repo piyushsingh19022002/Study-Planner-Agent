@@ -1,11 +1,11 @@
 /* CSS Design Tokens for Study Planner Agent */
 
 :root {
-  /* Font Family */
+  /* Modern Font Family */
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace;
 
-  /* Primary Accent & Brand */
+  /* Primary Brand Accent (Indigo / Electric Violet) */
   --color-primary-50: #eef2ff;
   --color-primary-100: #e0e7ff;
   --color-primary-200: #c7d2fe;
@@ -38,7 +38,7 @@
   --color-purple-bg: rgba(139, 92, 246, 0.12);
   --color-purple-border: rgba(139, 92, 246, 0.3);
 
-  /* Spacing */
+  /* Spacing Scale */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -50,6 +50,7 @@
   --space-12: 3rem;
 
   /* Border Radii */
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -70,7 +71,7 @@
 [data-theme='light'] {
   --bg-app: #f8fafc;
   --bg-sidebar: #ffffff;
-  --bg-header: rgba(255, 255, 255, 0.85);
+  --bg-header: rgba(255, 255, 255, 0.88);
   --bg-card: #ffffff;
   --bg-surface: #f1f5f9;
   --bg-input: #ffffff;
@@ -86,12 +87,13 @@
   --border-subtle: #f1f5f9;
   --border-focus: #6366f1;
 
-  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.04);
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.03);
-  --shadow-glow: 0 0 20px -5px rgba(99, 102, 241, 0.3);
+  --shadow-glow: 0 0 20px -5px rgba(99, 102, 241, 0.25);
 
-  --glass-bg: rgba(255, 255, 255, 0.75);
+  --glass-bg: rgba(255, 255, 255, 0.82);
   --glass-border: rgba(226, 232, 240, 0.8);
 }
 
@@ -99,7 +101,7 @@
 [data-theme='dark'] {
   --bg-app: #090d16;
   --bg-sidebar: #0f172a;
-  --bg-header: rgba(15, 23, 42, 0.85);
+  --bg-header: rgba(15, 23, 42, 0.88);
   --bg-card: #131d33;
   --bg-surface: #1e293b;
   --bg-input: #0f172a;
@@ -115,11 +117,12 @@
   --border-subtle: #172033;
   --border-focus: #818cf8;
 
-  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.3);
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.35);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
-  --shadow-glow: 0 0 25px -5px rgba(99, 102, 241, 0.4);
+  --shadow-glow: 0 0 25px -5px rgba(99, 102, 241, 0.35);
 
-  --glass-bg: rgba(19, 29, 51, 0.75);
+  --glass-bg: rgba(19, 29, 51, 0.82);
   --glass-border: rgba(30, 41, 59, 0.8);
 }

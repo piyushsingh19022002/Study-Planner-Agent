@@ -38,8 +38,10 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
           width: '36px',
           height: '36px',
           borderRadius: 'var(--radius-md)',
-          backgroundColor: isUser ? 'var(--color-primary-600)' : 'var(--color-primary-50)',
-          color: isUser ? '#ffffff' : 'var(--color-primary-600)',
+          background: isUser
+            ? 'var(--color-primary-600)'
+            : 'linear-gradient(135deg, var(--color-primary-600), var(--color-purple))',
+          color: '#ffffff',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',

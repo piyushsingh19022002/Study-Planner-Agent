@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { Menu, Sun, Moon, Bell } from 'lucide-react';
+import { Menu, Sun, Moon } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
@@ -86,7 +86,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
             <h1 style={{ fontSize: '1.2rem', fontWeight: 700, margin: 0 }}>
               {currentMeta.title}
             </h1>
-            <Badge variant="neutral">Foundation</Badge>
+            <Badge variant="primary">AI SaaS</Badge>
           </div>
           <p
             style={{
@@ -102,12 +102,12 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
         </div>
       </div>
 
-      {/* Right: Actions, Theme Switcher & Profile Placeholder */}
+      {/* Right: Actions, Theme Switcher & Status */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
         {/* Backend API status */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginRight: '0.5rem' }}>
           <Badge variant="success" dot>
-            API Online
+            REST API Online
           </Badge>
         </div>
 
@@ -122,46 +122,22 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
           {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
         </Button>
 
-        {/* Notifications Placeholder */}
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label="Notifications"
-          style={{ padding: '0.45rem', position: 'relative' }}
-          disabled
-          title="Notifications placeholder (Commit 26)"
-        >
-          <Bell size={17} />
-          <span
-            style={{
-              position: 'absolute',
-              top: '4px',
-              right: '4px',
-              width: '6px',
-              height: '6px',
-              borderRadius: '50%',
-              backgroundColor: 'var(--color-primary-500)',
-            }}
-          />
-        </Button>
-
-        {/* Profile Avatar Placeholder */}
+        {/* User Badge */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: '0.6rem',
-            padding: '0.3rem 0.6rem',
+            padding: '0.3rem 0.75rem',
             borderRadius: 'var(--radius-full)',
             backgroundColor: 'var(--bg-surface)',
             border: '1px solid var(--border-color)',
           }}
-          title="Student Profile Placeholder"
         >
           <div
             style={{
-              width: '28px',
-              height: '28px',
+              width: '26px',
+              height: '26px',
               borderRadius: '50%',
               backgroundColor: 'var(--color-primary-600)',
               color: '#ffffff',
@@ -169,7 +145,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 700,
-              fontSize: '0.75rem',
+              fontSize: '0.725rem',
             }}
           >
             SP

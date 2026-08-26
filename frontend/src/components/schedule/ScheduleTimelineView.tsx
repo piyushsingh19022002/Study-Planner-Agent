@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Clock, AlertTriangle, Calendar } from 'lucide-react';
 import type { SessionDetail } from '../../types';
 import { Card } from '../common/Card';
@@ -16,6 +17,7 @@ export const ScheduleTimelineView: React.FC<ScheduleTimelineViewProps> = ({
   warnings,
   isLoading = false,
 }) => {
+  const navigate = useNavigate();
   const getPriorityVariant = (priority: string) => {
     switch (priority.toLowerCase()) {
       case 'high':
@@ -84,9 +86,7 @@ export const ScheduleTimelineView: React.FC<ScheduleTimelineViewProps> = ({
             title="No study sessions scheduled for this date"
             description="The scheduler allocates study blocks automatically based on your active tasks and priority limits. Ask the AI Agent in Chat to plan your timetable."
             actionText="Plan with AI Agent"
-            onAction={() => {
-              window.location.href = '/chat';
-            }}
+            onAction={() => navigate('/chat')}
           />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: 'var(--space-2)' }}>
