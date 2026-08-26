@@ -1,5 +1,5 @@
 /**
- * Shared TypeScript type definitions matching the Study Planner Agent REST API (Commit 19).
+ * Shared TypeScript type definitions matching the Study Planner Agent REST API (Commit 19 & 21).
  */
 
 export type TaskPriority = 'high' | 'medium' | 'low';
@@ -80,10 +80,17 @@ export interface AgentChatRequest {
   conversation_id?: string;
 }
 
+export type AgentExecutionStatus =
+  | 'completed'
+  | 'waiting_for_approval'
+  | 'no_progress'
+  | 'max_steps_exceeded'
+  | 'error';
+
 export interface AgentChatResponse {
   success: boolean;
   response: string;
-  status: 'completed' | 'waiting_for_approval' | 'no_progress' | 'max_steps_exceeded' | 'error';
+  status: AgentExecutionStatus;
   conversation_id: string;
   trace_id?: string | null;
   pending_approval?: ApprovalDetail | null;
@@ -142,4 +149,18 @@ export interface ApiErrorResponse {
 export interface HealthResponse {
   status: string;
   service: string;
+}
+
+// Frontend Chat Models
+export type MessageRole = 'user' | 'assistant' | 'system';
+
+export interface ChatMessage {
+  id: string;
+  role: MessageRole;
+  content: string;
+  timestamp: string;
+  status?: AgentExecutionStatus;
+  traceId?: string | null;
+  pendingApproval?: ApprovalDetail | null;
+  isError?: boolean;
 }

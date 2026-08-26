@@ -1,140 +1,269 @@
-import React from 'react';
-import { Bot, Send, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import type { ChatMessage } from '../types';
+import { agentService, approvalService } from '../services';
+import {
+  ChatHeader,
+  ChatEmptyState,
+  ChatMessageItem,
+  ChatComposer,
+  ThinkingIndicator,
+} from '../components/chat';
 import { Card } from '../components/common/Card';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Button } from '../components/common/Button';
-import { Badge } from '../components/common/Badge';
 
 export const ChatPage: React.FC = () => {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastFailedMessage, setLastFailedMessage] = useState<string | null>(null);
+  const [isReady, setIsReady] = useState(true);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Check API health on mount
+  useEffect(() => {
+    agentService
+      .checkHealth()
+      .then(() => setIsReady(true))
+      .catch(() => setIsReady(false));
+  }, []);
+
+  // Auto-scroll to latest message
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoading]);
+
+  const handleSendMessage = async (text: string) => {
+    if (!text.trim() || isLoading) return;
+
+    const userTimestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const userMessage: ChatMessage = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      content: text.trim(),
+      timestamp: userTimestamp,
+    };
+
+    setMessages((prev) => [...prev, userMessage]);
+    setError(null);
+    setLastFailedMessage(null);
+    setIsLoading(true);
+
+    try {
+      const res = await agentService.chat({
+        message: text.trim(),
+        conversation_id: conversationId,
+      });
+
+      // Update multi-turn session id
+      if (res.conversation_id) {
+        setConversationId(res.conversation_id);
+      }
+
+      const agentTimestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const assistantMessage: ChatMessage = {
+        id: `agent-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'assistant',
+        content: res.response,
+        timestamp: agentTimestamp,
+        status: res.status,
+        traceId: res.trace_id,
+        pendingApproval: res.pending_approval,
+      };
+
+      setMessages((prev) => [...prev, assistantMessage]);
+      setIsReady(true);
+    } catch (err: any) {
+      console.error('Agent chat error:', err);
+      const errorMsg =
+        err?.message || 'Unable to reach the Study Planner Agent. Please ensure the backend is running.';
+      setError(errorMsg);
+      setLastFailedMessage(text.trim());
+
+      // Add visual error message in chat stream
+      const errorTimestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const errorAssistantMessage: ChatMessage = {
+        id: `error-${Date.now()}`,
+        role: 'assistant',
+        content: errorMsg,
+        timestamp: errorTimestamp,
+        status: 'error',
+        isError: true,
+      };
+
+      setMessages((prev) => [...prev, errorAssistantMessage]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleNewConversation = () => {
+    setMessages([]);
+    setConversationId(undefined);
+    setError(null);
+    setLastFailedMessage(null);
+  };
+
+  const handleApprove = async (approvalId: string) => {
+    const res = await approvalService.approve(approvalId);
+
+    // Update the pendingApproval status in existing message
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.pendingApproval?.approval_id === approvalId) {
+          return {
+            ...msg,
+            pendingApproval: {
+              ...msg.pendingApproval,
+              status: 'executed',
+            },
+          };
+        }
+        return msg;
+      })
+    );
+
+    // Append confirmation in chat
+    const confirmTimestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const confirmMessage: ChatMessage = {
+      id: `system-${Date.now()}`,
+      role: 'assistant',
+      content: `**Action Confirmed:** ${res.message || 'Schedule modification has been approved and applied.'}`,
+      timestamp: confirmTimestamp,
+      status: 'completed',
+    };
+    setMessages((prev) => [...prev, confirmMessage]);
+  };
+
+  const handleReject = async (approvalId: string) => {
+    await approvalService.reject(approvalId, 'User rejected the proposed change via chat.');
+
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.pendingApproval?.approval_id === approvalId) {
+          return {
+            ...msg,
+            pendingApproval: {
+              ...msg.pendingApproval,
+              status: 'rejected',
+            },
+          };
+        }
+        return msg;
+      })
+    );
+
+    const rejectTimestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const rejectMessage: ChatMessage = {
+      id: `system-${Date.now()}`,
+      role: 'assistant',
+      content: '**Action Cancelled:** Plan change rejected. Your existing schedule remains unchanged.',
+      timestamp: rejectTimestamp,
+      status: 'completed',
+    };
+    setMessages((prev) => [...prev, rejectMessage]);
+  };
+
+  const handleRetry = () => {
+    if (lastFailedMessage) {
+      handleSendMessage(lastFailedMessage);
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', height: 'calc(100vh - var(--header-height) - 4rem)' }}>
-      {/* Top Header Card */}
-      <Card>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <div
-              style={{
-                width: '40px',
-                height: '40px',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-primary-50)',
-                color: 'var(--color-primary-600)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Bot size={24} />
-            </div>
-            <div>
-              <h3 style={{ margin: 0 }}>Autonomous Study Agent</h3>
-              <p style={{ margin: 0, fontSize: '0.825rem', color: 'var(--text-muted)' }}>
-                Powered by Plan-Act-Observe loop with Human-in-the-loop safety
-              </p>
-            </div>
-          </div>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 'var(--space-4)',
+        height: 'calc(100vh - var(--header-height) - 3.5rem)',
+        maxWidth: '1000px',
+        margin: '0 auto',
+        width: '100%',
+      }}
+    >
+      {/* 1. Header Bar */}
+      <ChatHeader
+        onNewConversation={handleNewConversation}
+        isReady={isReady}
+        hasMessages={messages.length > 0}
+      />
 
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <Badge variant="primary" dot>Groq / Ollama</Badge>
-            <Badge variant="success">Deterministic Tools</Badge>
-          </div>
-        </div>
-      </Card>
-
-      {/* Main Conversation Container (Empty State Placeholder) */}
-      <Card style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* 2. Messages Viewport */}
+      <Card
+        style={{
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          padding: 0,
+        }}
+      >
         <div
           style={{
             flex: 1,
+            overflowY: 'auto',
+            padding: 'var(--space-6)',
             display: 'flex',
             flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 'var(--space-6)',
-            textAlign: 'center',
-            gap: 'var(--space-4)',
           }}
         >
-          <div
-            style={{
-              width: '64px',
-              height: '64px',
-              borderRadius: 'var(--radius-full)',
-              backgroundColor: 'var(--color-primary-50)',
-              color: 'var(--color-primary-600)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Sparkles size={32} />
-          </div>
+          {messages.length === 0 ? (
+            <ChatEmptyState
+              onSelectSuggestion={handleSendMessage}
+              disabled={isLoading}
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+              {messages.map((msg) => (
+                <ChatMessageItem
+                  key={msg.id}
+                  message={msg}
+                  onApprove={handleApprove}
+                  onReject={handleReject}
+                  onRetry={msg.isError ? handleRetry : undefined}
+                />
+              ))}
 
-          <h2 style={{ fontSize: '1.35rem', margin: 0 }}>
-            How can I help you study today?
-          </h2>
-
-          <p style={{ maxWidth: '520px', color: 'var(--text-secondary)', fontSize: '0.925rem' }}>
-            I can schedule your upcoming assignments, resolve timetable clashes, remember your preferred study hours, and request confirmation before moving your sessions.
-          </p>
-
-          {/* Example prompt pills (placeholder disabled) */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center', maxWidth: '640px', marginTop: 'var(--space-2)' }}>
-            {[
-              'Schedule DSA study tomorrow for 2 hours',
-              'I have DBMS exam on Friday, plan my week',
-              'Move my 6 PM DSA session to 8 PM',
-              'I prefer studying in the evening after 6 PM',
-            ].map((promptText, i) => (
-              <div
-                key={i}
-                style={{
-                  padding: '0.45rem 0.85rem',
-                  borderRadius: 'var(--radius-full)',
-                  backgroundColor: 'var(--bg-surface)',
-                  border: '1px solid var(--border-color)',
-                  fontSize: '0.825rem',
-                  color: 'var(--text-secondary)',
-                  cursor: 'not-allowed',
-                  opacity: 0.8,
-                }}
-                title="Interactive chat prompt (Commit 21)"
-              >
-                "{promptText}"
-              </div>
-            ))}
-          </div>
+              {isLoading && <ThinkingIndicator />}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
         </div>
 
-        {/* Message Input Bar (Placeholder disabled for Commit 20) */}
-        <div
-          style={{
-            padding: 'var(--space-4)',
-            borderTop: '1px solid var(--border-color)',
-            backgroundColor: 'var(--bg-surface)',
-            borderRadius: '0 0 var(--radius-lg) var(--radius-lg)',
-          }}
-        >
-          <div style={{ display: 'flex', gap: '0.75rem' }}>
-            <input
-              type="text"
-              disabled
-              placeholder="Ask the Study Planner Agent... (Full chat interactive in Commit 21)"
-              style={{
-                flex: 1,
-                padding: '0.65rem 1rem',
-                backgroundColor: 'var(--bg-input)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                outline: 'none',
-                opacity: 0.65,
-                cursor: 'not-allowed',
-              }}
-            />
-            <Button variant="primary" disabled icon={<Send size={16} />} title="Send disabled in Commit 20 foundation">
-              Send
-            </Button>
+        {/* 3. Global Error Alert if Last Request Failed */}
+        {error && !messages.some((m) => m.isError) && (
+          <div
+            style={{
+              padding: 'var(--space-3) var(--space-6)',
+              backgroundColor: 'var(--color-danger-bg)',
+              borderTop: '1px solid var(--color-danger-border)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '1rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-danger)', fontSize: '0.85rem' }}>
+              <AlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+            {lastFailedMessage && (
+              <Button variant="ghost" size="sm" icon={<RefreshCw size={13} />} onClick={handleRetry} style={{ color: 'var(--color-danger)' }}>
+                Retry
+              </Button>
+            )}
           </div>
+        )}
+
+        {/* 4. Composer Input */}
+        <div style={{ padding: 'var(--space-4)', borderTop: '1px solid var(--border-color)', backgroundColor: 'var(--bg-surface)' }}>
+          <ChatComposer
+            onSendMessage={handleSendMessage}
+            isLoading={isLoading}
+          />
         </div>
       </Card>
     </div>
