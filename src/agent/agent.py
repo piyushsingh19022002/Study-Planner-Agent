@@ -42,6 +42,7 @@ from src.approval.manager import ApprovalManager
 from src.approval.models import ApprovalActionType, ApprovalRequest, ApprovalStatus
 from src.approval.policy import is_approval_required
 from src.config.settings import settings
+from src.exceptions import mask_sensitive_data
 from src.llm import LLMClient, LLMError, LLMResponse
 from src.memory.conversation import ConversationHistory
 from src.memory.store import AgentMemoryStore
@@ -485,13 +486,14 @@ class StudyPlannerAgent:
                     tools=tool_schemas,
                 )
             except LLMError as exc:
+                safe_err = mask_sensitive_data(str(exc))
                 state.status = "error"
-                state.final_response = f"Agent execution error: {exc}"
+                state.final_response = f"Agent execution error: {safe_err}"
                 state.add_trace_step(
                     AgentStepTrace(
                         step=state.current_step,
                         decision="error",
-                        response=str(exc),
+                        response=safe_err,
                     )
                 )
                 exec_trace.status = "error"
@@ -503,7 +505,7 @@ class StudyPlannerAgent:
                         step=state.current_step,
                         status="error",
                         reason="llm_error",
-                        error=str(exc),
+                        error=safe_err,
                     )
                 )
                 return AgentResult(
@@ -1034,7 +1036,10 @@ class StudyPlannerAgent:
             )
 
         state.status = "max_steps_exceeded"
-        state.final_response = f"Agent stopped because the maximum number of steps ({self.max_steps}) was reached."
+        state.final_response = (
+            f"Agent execution stopped because the maximum number of steps ({self.max_steps}) was reached. "
+            f"Please try simplifying your request."
+        )
         exec_trace.status = "max_steps_exceeded"
         exec_trace.total_steps = state.current_step
         exec_trace.end_time = datetime.now(timezone.utc).isoformat()

@@ -125,6 +125,9 @@ class ApprovalManager:
         if req.status == ApprovalStatus.EXECUTED:
             return False, f"Approval request '{approval_id}' has already been executed.", req
 
+        if req.status == ApprovalStatus.APPROVED:
+            return False, f"Approval request '{approval_id}' has already been approved.", req
+
         if req.status == ApprovalStatus.REJECTED:
             return False, f"Approval request '{approval_id}' was previously rejected.", req
 
@@ -144,6 +147,9 @@ class ApprovalManager:
 
         if req.status == ApprovalStatus.EXECUTED:
             return False, f"Approval request '{approval_id}' has already been executed and cannot be rejected.", req
+
+        if req.status == ApprovalStatus.REJECTED:
+            return False, f"Approval request '{approval_id}' was already rejected.", req
 
         req.status = ApprovalStatus.REJECTED
         if reason:

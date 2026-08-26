@@ -66,7 +66,19 @@ def adaptive_reschedule_tool(
         is_fixed=bool(is_fixed),
     )
 
+    import json
+
     existing_time_slots: list[TimeSlot] = []
+
+    # Handle stringified JSON array if LLM passes existing_slots as a JSON string
+    if isinstance(existing_slots, str):
+        try:
+            parsed = json.loads(existing_slots.strip())
+            if isinstance(parsed, list):
+                existing_slots = parsed
+        except Exception:
+            existing_slots = []
+
     if existing_slots and isinstance(existing_slots, list):
         for s in existing_slots:
             if isinstance(s, dict) and "start_time" in s and "end_time" in s:

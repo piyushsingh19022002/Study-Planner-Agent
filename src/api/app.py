@@ -19,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from src.exceptions import mask_sensitive_data
 from src.api.routes import (
     agent_router,
     approval_router,
@@ -81,7 +82,7 @@ def create_app() -> FastAPI:
             status_code=exc.status_code,
             content=ErrorResponse(
                 success=False,
-                error=ErrorDetail(code=err_code, message=str(exc.detail)),
+                error=ErrorDetail(code=err_code, message=mask_sensitive_data(str(exc.detail))),
             ).model_dump(),
         )
 
